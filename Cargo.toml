@@ -1,0 +1,62 @@
+[package]
+name = "stalcraft-trade"
+version = "0.1.0"
+edition = "2021"
+description = "Оверлей оценки обмена STALCRAFT"
+publish = false
+
+[lib]
+name = "stalcraft_trade"
+path = "src/lib.rs"
+
+[[bin]]
+name = "stalcraft-trade"
+path = "src/main.rs"
+
+[[bin]]
+name = "preview"
+path = "src/bin/preview.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny-skia = "0.11"
+fontdue = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Schannel on this PC cannot agree a cipher with stalzone.wiki (TLS 1.3 only,
+# and its suites are not in Windows). rustls speaks that handshake.
+# Exact pin: 2.10+ can switch the TLS backend to something that needs cmake.
+ureq = { version = "=2.12.1", default-features = false, features = ["tls", "gzip"] }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Com",
+    "Win32_System_WinRT",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+    "Win32_Networking_WinHttp",
+    "Win32_Storage_Xps",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Foundation",
+] }
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1
