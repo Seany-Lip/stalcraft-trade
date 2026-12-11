@@ -355,6 +355,17 @@ pub fn render_overlay(fonts: &mut Fonts, vm: &ViewModel, scale: f32, scroll: i32
         cy + 12.0 * s,
         "ОЦЕНКА ОБМЕНА",
     );
+    let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let title_w = fonts.width(Weight::Semibold, 12.0 * s, "ОЦЕНКА ОБМЕНА");
+    fonts.draw(
+        &mut pixmap,
+        Weight::Regular,
+        11.0 * s,
+        paint::MUTED,
+        x + pad + title_w + 8.0 * s,
+        cy + 12.0 * s,
+        &ver,
+    );
     let region = format!("{}  ·  {}", vm.region, vm.clock);
     let rw = fonts.width(Weight::Regular, 12.5 * s, &region);
     fonts.draw(
@@ -732,6 +743,17 @@ fn render_note(fonts: &mut Fonts, vm: &ViewModel, scale: f32) -> Rendered {
         _ => "Окно обмена не видно",
     };
     fonts.draw(&mut pixmap, Weight::Semibold, 16.0 * s, paint::TEXT, x + 16.0 * s, y + 32.0 * s, title);
+    let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let tw = fonts.width(Weight::Semibold, 16.0 * s, title);
+    fonts.draw(
+        &mut pixmap,
+        Weight::Regular,
+        11.5 * s,
+        paint::MUTED,
+        x + 16.0 * s + tw + 8.0 * s,
+        y + 32.0 * s,
+        &ver,
+    );
     let body = if vm.status.is_empty() {
         match vm.mode {
             ScreenMode::NoGame => "Запустите игру в окне или без рамки".to_string(),

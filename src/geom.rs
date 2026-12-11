@@ -370,6 +370,13 @@ pub fn scaled_plate(img: RgbImage<'_>, rect: Rect, target_h: u32, binary: bool) 
 
 /// Trim empty margins so WinOCR sees a tight line instead of a sparse banner.
 pub fn crop_ink(plate: &Plate) -> Option<Plate> {
+    // Soft thresholds first catch faint gray glyphs that hard binary ink misses.
+    crop_ink_at(plate, 80)
+        .or_else(|| crop_ink_at(plate, 140))
+        .or_else(|| crop_ink_at(plate, 190))
+}
+
+fn crop_ink_at(plate: &Plate, dark_lt: u8) -> Option<Plate> {
     let w = plate.width as i32;
     let h = plate.height as i32;
     if w < 8 || h < 8 {
@@ -377,7 +384,7 @@ pub fn crop_ink(plate: &Plate) -> Option<Plate> {
     }
     let dark = |x: i32, y: i32| {
         let i = ((y * w + x) * 4) as usize;
-        plate.rgba[i] < 80
+        plate.rgba[i] < dark_lt
     };
     let mut x0 = w;
     let mut x1 = -1;
@@ -422,6 +429,55 @@ pub fn crop_ink(plate: &Plate) -> Option<Plate> {
         height: th,
         rgba,
     })
+}
+
+/// Grayscale + percentile stretch + upscale. Rescue path when hard binary ink
+/// plates come back blank from WinOCR (dim gift names / TV captures).
+pub fn stretch_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
+    let rect = clamp_rect(img, rect.inflate(3));
+    if rect.w < 2 || rect.h < 2 {
+        return Plate {
+            width: 8,
+            height: 8,
+            rgba: vec![255u8; 8 * 8 * 4],
+        };
+    }
+    let scale = (target_h as f32 / rect.h as f32).clamp(1.0, 14.0);
+    let tw = ((rect.w as f32 * scale).round() as u32).clamp(8, 2400);
+    let th = ((rect.h as f32 * scale).round() as u32).clamp(8, 600);
+    let mut gray = vec![0u8; (tw * th) as usize];
+    for y in 0..th {
+        let sy = rect.y + ((y as f32 + 0.5) * rect.h as f32 / th as f32) as i32;
+        let sy = sy.clamp(rect.y, rect.bottom() - 1);
+        for x in 0..tw {
+            let sx = rect.x + ((x as f32 + 0.5) * rect.w as f32 / tw as f32) as i32;
+            let sx = sx.clamp(rect.x, rect.right() - 1);
+            let p = img.pixel(sx, sy);
+            gray[(y * tw + x) as usize] = luma(p[0], p[1], p[2]).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    let mut sorted = gray.clone();
+    sorted.sort_unstable();
+    let n = sorted.len().max(1);
+    let lo = sorted[n * 2 / 100];
+    let hi = sorted[n * 98 / 100].max(lo.saturating_add(12));
+    let span = (hi - lo) as f32;
+    let mut rgba = vec![255u8; (tw * th * 4) as usize];
+    for i in 0..gray.len() {
+        let v = ((gray[i].saturating_sub(lo) as f32 / span) * 255.0).round().clamp(0.0, 255.0) as u8;
+        // Invert so dark panel text becomes black-on-white for WinOCR.
+        let ink = 255u8.saturating_sub(v);
+        let o = i * 4;
+        rgba[o] = ink;
+        rgba[o + 1] = ink;
+        rgba[o + 2] = ink;
+        rgba[o + 3] = 255;
+    }
+    Plate {
+        width: tw,
+        height: th,
+        rgba,
+    }
 }
 
 impl Rect {
@@ -566,8 +622,8 @@ fn pixel_is_glyph(img: RgbImage<'_>, x: i32, y: i32) -> bool {
     let redness = p[0] as i16 - ((p[1] as i16 + p[2] as i16) / 2);
     let red = p[0] > 85 && redness > 38;
     // "x 100" / gift quantities are gray. On ultrawide / TV captures the stroke
-    // can sit near luma 105–120; keep a soft floor so we don't drop the mark.
-    let light = lu > 102.0 && ch < 48 && redness < 32;
+    // can sit near luma 96–120; keep a soft floor so we don't drop the mark.
+    let light = lu > 96.0 && ch < 52 && redness < 34;
     red || light
 }
 
@@ -778,10 +834,12 @@ pub fn ink_mask(img: RgbImage<'_>, rect: Rect) -> InkMask {
             let lp = luma(p[0], p[1], p[2]);
             let lm = luma(m[0] as u8, m[1] as u8, m[2] as u8);
             let pc = p[0].max(p[1]).max(p[2]) as i16 - p[0].min(p[1]).min(p[2]) as i16;
-            let brighter = lp >= lm - 6.0;
+            let brighter = lp >= lm - 10.0;
             // Colored names over a bright backdrop are darker than it.
-            let tinted_on_light = lm > 105.0 && pc > 70 && d > 64.0;
-            if d > 52.0 && (brighter || tinted_on_light) {
+            let tinted_on_light = lm > 100.0 && pc > 62 && d > 56.0;
+            // Soft floor (44): dim gift-name strokes on TV/ultrawide were dropping
+            // out of the binary OCR plate entirely → WinOCR saw a blank row.
+            if d > 44.0 && (brighter || tinted_on_light) {
                 ink[(ly * rect.w + lx) as usize] = true;
             }
         }

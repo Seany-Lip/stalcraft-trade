@@ -673,17 +673,20 @@ fn read_plate_with(
         }
     }
     let mut cands: Vec<String> = Vec::new();
-    // Name crop + full line at two heights; catalog score picks the winner.
+    // Name crop + full line at several heights; catalog score picks the winner.
     let mut tries = vec![
         (name_rect, 96u32, true),
         (name_rect, 136u32, true),
         (rect, 110u32, true),
         (rect, 136u32, true),
         (name_rect, 120u32, false),
+        (name_rect, 168u32, true),
+        (rect, 168u32, false),
     ];
-    if rect.w < 100 {
+    if rect.w < 120 {
         tries.push((rect, 180u32, false));
         tries.push((rect, 220u32, true));
+        tries.push((name_rect, 200u32, true));
     }
     for (src, target_h, binary) in tries {
         if src.w < 24 {
@@ -698,6 +701,31 @@ fn read_plate_with(
                 cands.push(text)
             }
             PlateRead::Text(_) => note(&format!("ru{target_h} empty {}x{}", plate.width, plate.height)),
+        }
+    }
+    // Rescue: hard binary ink sometimes paints a blank plate on dim gift rows.
+    // Stretch + invert keeps the faint stroke so WinOCR can still read a name.
+    if cands.is_empty() {
+        note("stretch-rescue");
+        for (src, target_h) in [
+            (name_rect, 140u32),
+            (name_rect, 200u32),
+            (rect, 160u32),
+            (rect, 220u32),
+        ] {
+            if src.w < 24 {
+                continue;
+            }
+            let plate = geom::crop_ink(&geom::stretch_plate(img, src, target_h))
+                .unwrap_or_else(|| geom::stretch_plate(img, src, target_h));
+            match recognize_plate(&plate) {
+                PlateRead::Missing => return String::new(),
+                PlateRead::Text(text) if !text.trim().is_empty() => {
+                    note(&format!("ru{target_h}s {:?}", text.trim()));
+                    cands.push(text);
+                }
+                PlateRead::Text(_) => note(&format!("ru{target_h}s empty {}x{}", plate.width, plate.height)),
+            }
         }
     }
     if cands.is_empty() {
@@ -1148,9 +1176,13 @@ fn recognize_plate(plate: &geom::Plate) -> PlateRead {
 }
 
 /// WinOCR returns nothing for short words cropped tight to the ink; give it
-/// a white margin.
+/// a white margin. Short gift-name plates need a wider pad.
 fn pad_plate(plate: &geom::Plate) -> geom::Plate {
-    let m = (plate.height / 3).max(8);
+    let m = if plate.width < 220 || plate.height < 40 {
+        (plate.height / 2).max(14)
+    } else {
+        (plate.height / 3).max(10)
+    };
     let w = plate.width + m * 2;
     let h = plate.height + m * 2;
     let mut rgba = vec![255u8; (w * h * 4) as usize];

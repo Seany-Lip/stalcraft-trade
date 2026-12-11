@@ -320,6 +320,11 @@ impl Catalog {
             }
         }
         if scored.is_empty() {
+            // Gift size can still be recovered from a mangled adjective even when
+            // whole-string fuzzy score never clears the threshold.
+            if let Some(hit) = gift_size_pick(self, key, &[]) {
+                return hit;
+            }
             let prefix = self.unique_prefix(key, rank);
             if !matches!(prefix, MatchKind::None) {
                 return prefix;
@@ -545,20 +550,34 @@ fn gift_size_stem(key: &str) -> Option<&'static str> {
     // OCR often drops soft sign / swaps a letter: «огроиный», «скроиный», «обычныи».
     let mut best: Option<(&'static str, usize)> = None;
     for word in key.split_whitespace() {
-        let w: String = word.chars().take(8).collect();
-        if w.chars().count() < 4 {
+        // Strip trailing junk WinOCR sticks on («огролныйг», «подароке»).
+        let cleaned: String = word
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .take(10)
+            .collect();
+        if cleaned.chars().count() < 4 {
             continue;
         }
         for stem in GIFT_SIZES {
-            let d = levenshtein(
-                &w.chars().collect::<Vec<_>>(),
-                &stem.chars().collect::<Vec<_>>(),
-            );
+            let wchars: Vec<char> = cleaned.chars().take(stem.chars().count() + 2).collect();
+            let schars: Vec<char> = stem.chars().collect();
+            let d = levenshtein(&wchars, &schars);
             let max_d = if stem.chars().count() >= 6 { 2 } else { 1 };
             if d <= max_d {
                 match best {
                     Some((_, bd)) if d >= bd => {}
                     _ => best = Some((*stem, d)),
+                }
+            }
+            // Prefix hit when OCR truncates the adjective («огро», «скро», «обыч»).
+            let prefix_n = stem.chars().count().min(4);
+            let stem_pref: String = stem.chars().take(prefix_n).collect();
+            let word_pref: String = cleaned.chars().take(prefix_n).collect();
+            if prefix_n >= 4 && word_pref == stem_pref {
+                match best {
+                    Some((_, bd)) if bd == 0 => {}
+                    _ => best = Some((*stem, 1)),
                 }
             }
         }
@@ -798,6 +817,11 @@ mod tests {
             ("Большой подарок x 21", "5d61baiZ"),
             ("Обычный подарок x 5", "IdroEtY1"),
             ("Скромный подарок x 5", "TiMWJOSf"),
+            // Truncated / sticky OCR adjectives still pick the right size.
+            ("Огро подарок", "AeEpXAZ4"),
+            ("Скро подарок x 5", "TiMWJOSf"),
+            ("Обыч подарок", "IdroEtY1"),
+            ("Большойподарок", "5d61baiZ"),
         ];
         for (name, id) in cases {
             let (_n, _, hit) = cat.resolve(name, 1, None, &aliases);
