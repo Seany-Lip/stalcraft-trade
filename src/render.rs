@@ -193,6 +193,41 @@ fn fold_money(side: &SideValuation, cut: Cut) -> (i64, i64, i64) {
     (gross, payout, offer)
 }
 
+/// Rubles for Ctrl+Shift+R: selected row unit price, else «можно дать» for their side.
+pub fn clipboard_price_rub(
+    give: &SideValuation,
+    recv: &SideValuation,
+    selected: Option<(Section, usize)>,
+    cut: Cut,
+) -> Option<i64> {
+    if let Some((section, index)) = selected {
+        let side = match section {
+            Section::Give => give,
+            Section::Recv => recv,
+        };
+        if let Some(row) = side.rows.get(index) {
+            if let Some(unit) = row.unit.filter(|&u| u > 0) {
+                return Some(unit);
+            }
+            if let Some(sum) = row.sum.filter(|&u| u > 0) {
+                return Some(sum);
+            }
+        }
+    }
+    let (_, _, offer) = fold_money(recv, cut);
+    if offer > 0 {
+        return Some(offer);
+    }
+    if recv.known_total > 0 {
+        return Some(recv.known_total);
+    }
+    let (_, _, give_offer) = fold_money(give, cut);
+    if give_offer > 0 {
+        return Some(give_offer);
+    }
+    (give.known_total > 0).then_some(give.known_total)
+}
+
 fn side_view(
     title: &str,
     side: &SideValuation,
@@ -466,7 +501,7 @@ pub fn render_overlay(fonts: &mut Fonts, vm: &ViewModel, scale: f32, scroll: i32
         );
         fy += verdict_h;
     }
-    let hint = "Ctrl+Shift+E скан   Ctrl+Shift+P цены";
+    let hint = "Ctrl+Shift+E скан   R цена   P цены";
     let hw = fonts.width(Weight::Regular, 11.5 * s, hint);
     fonts.draw(
         &mut pixmap,
@@ -833,6 +868,20 @@ mod tests {
 
     fn empty() -> SideValuation {
         SideValuation { rows: Vec::new(), known_total: 0, missing: 0, pending: 0 }
+    }
+
+    #[test]
+    fn clipboard_copies_offer_or_selected_unit() {
+        let cut = Cut::new(5.0, 10.0);
+        let recv = priced(100_000);
+        assert_eq!(
+            clipboard_price_rub(&empty(), &recv, None, cut),
+            Some(85_500)
+        );
+        assert_eq!(
+            clipboard_price_rub(&empty(), &recv, Some((Section::Recv, 0)), cut),
+            Some(100_000)
+        );
     }
 
     #[test]

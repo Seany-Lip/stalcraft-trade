@@ -9,6 +9,7 @@ use stalcraft_trade::book_ui::{self, BookCmd, BookKey, BookUi, BookView};
 use stalcraft_trade::catalog::Catalog;
 use stalcraft_trade::config::{self, Config};
 use stalcraft_trade::geom::{Rect, RelRect};
+use stalcraft_trade::money;
 use stalcraft_trade::paint::{self, point_in};
 use stalcraft_trade::parse::ParsedLine;
 use stalcraft_trade::render::{self, Hit, Rendered, ScreenMode, ViewModel};
@@ -16,11 +17,11 @@ use stalcraft_trade::text::{Fonts, Weight};
 use stalcraft_trade::trade::{self, Quote, Section, SideValuation};
 use tiny_skia::{Color, Pixmap, PremultipliedColorU8};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow, ScreenToClient, MONITORINFO, MONITOR_DEFAULTTONEAREST};
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -610,8 +611,55 @@ impl App {
             3 => self.toggle_quiet(), // H: hide overlay + sleep scan / cut load
             4 => self.begin_calib(),
             5 => self.quit(),
+            6 => self.copy_price_to_clipboard(), // R: copy price digits
             _ => {}
         }
+    }
+
+    /// Ctrl+Shift+R — selected unit/sum, else «можно дать» for their items. Digits only.
+    fn copy_price_to_clipboard(&mut self) {
+        if self.shared.quiet.load(Ordering::SeqCst) {
+            self.set_quiet(false);
+        }
+        self.hidden = false;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        let api = self.cfg.api_ready();
+        let cat = self.catalog.as_deref();
+        let top = trade::valuate(
+            &self.lines_top,
+            cat,
+            &self.cfg.aliases,
+            &self.cfg.overrides,
+            &self.quotes,
+            api,
+        );
+        let bottom = trade::valuate(
+            &self.lines_bottom,
+            cat,
+            &self.cfg.aliases,
+            &self.cfg.overrides,
+            &self.quotes,
+            api,
+        );
+        let (give, recv) = if self.cfg.top_is_yours {
+            (top, bottom)
+        } else {
+            (bottom, top)
+        };
+        let Some(rub) = render::clipboard_price_rub(&give, &recv, self.selected, self.cfg.cut()) else {
+            self.status = "нечего копировать — сначала Ctrl+Shift+E".into();
+            self.dirty = true;
+            return;
+        };
+        let text = rub.to_string();
+        if set_clipboard_text(self.hwnd, &text) {
+            self.status = format!("в буфере {} руб.", money::format_num(rub));
+        } else {
+            self.status = "не удалось записать буфер обмена".into();
+        }
+        self.dirty = true;
     }
 
     fn toggle_quiet(&mut self) {
@@ -1315,7 +1363,7 @@ fn register_hotkeys(hwnd: HWND) {
         let _ = RegisterHotKey(Some(hwnd), 3, mods, 0x48);
         let _ = RegisterHotKey(Some(hwnd), 4, mods, 0x43); // C calib
         let _ = RegisterHotKey(Some(hwnd), 5, mods, 0x51); // Q quit
-        // Ctrl+Shift+A auto-scan removed — scan is Ctrl+Shift+E only.
+        let _ = RegisterHotKey(Some(hwnd), 6, mods, 0x52); // R copy price
     }
 }
 
@@ -1378,6 +1426,32 @@ fn clipboard_text(hwnd: HWND) -> Option<String> {
         let _ = GlobalUnlock(HGLOBAL(handle.0));
         let _ = CloseClipboard();
         Some(text)
+    }
+}
+
+fn set_clipboard_text(hwnd: HWND, text: &str) -> bool {
+    let wide = wide(text);
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+            let _ = CloseClipboard();
+            return false;
+        };
+        let ptr = GlobalLock(mem) as *mut u16;
+        if ptr.is_null() {
+            let _ = CloseClipboard();
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+        let _ = GlobalUnlock(mem);
+        let handle = HANDLE(mem.0);
+        let ok = SetClipboardData(13, Some(handle)).is_ok();
+        let _ = CloseClipboard();
+        ok
     }
 }
 

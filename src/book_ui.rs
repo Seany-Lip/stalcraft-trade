@@ -338,7 +338,7 @@ pub fn render_book(
         paint::MUTED,
         pad,
         y + 12.0 * s,
-        "Скан только Ctrl+Shift+E · H скрыть · Q выход",
+        "E скан · R цена в буфер · H скрыть · Q выход",
     );
 
     BookView { pixmap, width: w, height: h }
