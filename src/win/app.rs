@@ -24,7 +24,7 @@ use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_N, VK_V,
+    GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, SetWindowLongPtrW, GetWindowRect, LoadCursorW, MessageBoxW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MB_ICONERROR, MB_OK, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -597,15 +597,9 @@ impl App {
                     self.open_book(alias, id);
                 }
             }
-            3 => {
-                self.hidden = !self.hidden;
-                unsafe {
-                    let _ = ShowWindow(self.hwnd, if self.hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
-                }
-            }
+            3 => self.toggle_quiet(), // H: hide overlay + sleep scan / cut load
             4 => self.begin_calib(),
             5 => self.quit(),
-            6 => self.toggle_quiet(),
             7 => {
                 self.cfg.auto_scan = !self.cfg.auto_scan;
                 self.persist();
@@ -640,9 +634,9 @@ impl App {
         }
         if next {
             self.book_open = false;
-            self.status = "тишина — оверлей скрыт (Ctrl+Shift+N)".into();
+            self.status = "скрыто — скан усыплён (Ctrl+Shift+H)".into();
         } else {
-            self.status = "скан снова включён".into();
+            self.status = "оверлей снова на экране".into();
             self.shared.scan.store(true, Ordering::SeqCst);
         }
         self.dirty = true;
@@ -1291,12 +1285,11 @@ fn register_hotkeys(hwnd: HWND) {
     unsafe {
         let _ = RegisterHotKey(Some(hwnd), 1, mods, 0x45); // E scan
         let _ = RegisterHotKey(Some(hwnd), 2, mods, 0x50); // P prices
-        let _ = RegisterHotKey(Some(hwnd), 3, mods, 0x48); // H hide
+        // H: hide + quiet (no capture / low load). N removed on purpose.
+        let _ = RegisterHotKey(Some(hwnd), 3, mods, 0x48);
         let _ = RegisterHotKey(Some(hwnd), 4, mods, 0x43); // C calib
         let _ = RegisterHotKey(Some(hwnd), 5, mods, 0x51); // Q quit
         let _ = RegisterHotKey(Some(hwnd), 7, mods, 0x41); // A auto-scan on/off
-        // Ctrl+Shift+N: hide the overlay and go fully silent (no capture, no polling).
-        let _ = RegisterHotKey(Some(hwnd), 6, mods, VK_N.0 as u32);
     }
 }
 

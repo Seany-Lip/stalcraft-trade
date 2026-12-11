@@ -327,6 +327,9 @@ impl Catalog {
             return self.snap_words(key, rank);
         }
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        if let Some(hit) = gift_size_pick(self, key, &scored) {
+            return hit;
+        }
         let top = scored[0].1;
         let close: Vec<usize> = scored
             .iter()
@@ -465,6 +468,9 @@ impl Catalog {
             return MatchKind::None;
         }
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        if let Some(hit) = gift_size_pick(self, key, &scored) {
+            return hit;
+        }
         let top = scored[0].1;
         let second = scored.get(1).map(|row| row.1).unwrap_or(0.0);
         if top - second < 0.06 {
@@ -478,6 +484,50 @@ impl Catalog {
         }
         narrow(self, &[scored[0].0], rank, false)
     }
+}
+
+/// «Огромный / Большой / Скромный / … подарок» share most letters; OCR noise
+/// otherwise collapses them into each other. Prefer the adjective that matches.
+fn gift_size_pick(cat: &Catalog, key: &str, scored: &[(usize, f32)]) -> Option<MatchKind> {
+    if !key.contains("подар") {
+        return None;
+    }
+    const SIZES: &[&str] = &[
+        "огромн",
+        "больш",
+        "обычн",
+        "скромн",
+        "маленьк",
+        "маленк",
+    ];
+    let key_size = SIZES.iter().find(|s| key.contains(*s)).copied();
+    let Some(want) = key_size else {
+        return None;
+    };
+    let mut hits = Vec::new();
+    for (i, score) in scored {
+        let name = &cat.items[*i].norm;
+        if !name.contains("подар") {
+            continue;
+        }
+        if name.contains(want) {
+            hits.push((*i, *score));
+        }
+    }
+    if hits.is_empty() {
+        // Exact adjective in the OCR string → only keep catalog gifts with it,
+        // even if fuzzy score preferred a sibling size.
+        for (i, item) in cat.items.iter().enumerate() {
+            if item.norm.contains("подар") && item.norm.contains(want) {
+                hits.push((i, 1.0));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return None;
+    }
+    hits.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    Some(narrow(cat, &[hits[0].0], None, false))
 }
 
 fn snap_words_of(key: &str) -> Vec<String> {
@@ -679,6 +729,30 @@ mod tests {
             {"id":"Yfw241mn","name":{"ru":"Закрытый контейнер с реально важным компонентом для неповторимого оружия Эстакады"},"color":"DEFAULT"}
         ]"#;
         Catalog::from_listing_json(json.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn gift_sizes_do_not_collapse() {
+        let json = r#"[
+            {"id":"AeEpXAZ4","name":{"ru":"Огромный подарок"},"color":"DEFAULT"},
+            {"id":"5d61baiZ","name":{"ru":"Большой подарок"},"color":"DEFAULT"},
+            {"id":"IdroEtY1","name":{"ru":"Обычный подарок"},"color":"DEFAULT"},
+            {"id":"TiMWJOSf","name":{"ru":"Скромный подарок"},"color":"DEFAULT"},
+            {"id":"X3cL3eHN","name":{"ru":"Маленький подарок"},"color":"DEFAULT"}
+        ]"#;
+        let cat = Catalog::from_listing_json(json.as_bytes()).unwrap();
+        let aliases = BTreeMap::new();
+        let cases = [
+            ("Огромный подарок", "AeEpXAZ4"),
+            ("Большой подарок", "5d61baiZ"),
+            ("Скромный подарок", "TiMWJOSf"),
+            ("Огромный псдарок", "AeEpXAZ4"),
+            ("Большой псдарок", "5d61baiZ"),
+        ];
+        for (name, id) in cases {
+            let (_n, _, hit) = cat.resolve(name, 1, None, &aliases);
+            assert_eq!(hit, MatchKind::One { id: id.into(), rank_ok: true }, "{name} => {hit:?}");
+        }
     }
 
     #[test]

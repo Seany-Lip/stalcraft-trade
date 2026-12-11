@@ -29,7 +29,9 @@ pub enum WidgetId {
     ShowSecret,
     Calib,
     Results,
+    Overrides,
     Pick(String),
+    EditOverride(String),
     DelOverride(String),
 }
 
@@ -56,6 +58,7 @@ pub struct BookUi {
     pub cursor: usize,
     pub selected: Option<String>,
     pub result_scroll: i32,
+    pub override_scroll: i32,
     pub status: String,
     pub show_secret: bool,
     pub widgets: Vec<(WidgetId, [f32; 4])>,
@@ -73,6 +76,7 @@ impl Default for BookUi {
             cursor: 0,
             selected: None,
             result_scroll: 0,
+            override_scroll: 0,
             status: String::new(),
             show_secret: false,
             widgets: Vec::new(),
@@ -215,25 +219,50 @@ pub fn render_book(
     button(fonts, &mut pixmap, ui, pad + alias_w + 8.0 * s, y, 132.0 * s, 34.0 * s, s, "Привязать", WidgetId::Bind, true);
     y += 46.0 * s;
 
-    label(fonts, &mut pixmap, pad, y, s, "Уже заданные цены");
+    label(fonts, &mut pixmap, pad, y, s, "Уже заданные цены — клик правит, × убирает, колесо листает");
     y += 18.0 * s;
-    let box_h = 92.0 * s;
-    paint::fill_round(&mut pixmap, pad, y, w - pad * 2.0, box_h, 10.0 * s, paint::BG_RAISED);
-    let mut oy = y + 8.0 * s;
-    if cfg.overrides.is_empty() {
-        fonts.draw(&mut pixmap, Weight::Regular, 12.5 * s, paint::MUTED, pad + 10.0 * s, oy + 14.0 * s, "Пока пусто. Аукционная цена подставится сама.");
-    }
-    for (id, price) in cfg.overrides.iter().take(3) {
-        let name = catalog.and_then(|c| c.get(id)).map(|it| it.name.as_str()).unwrap_or(id);
-        let name = fonts.ellipsize(Weight::Regular, 12.5 * s, name, w - pad * 2.0 - 180.0 * s);
-        fonts.draw(&mut pixmap, Weight::Regular, 12.5 * s, paint::TEXT, pad + 10.0 * s, oy + 16.0 * s, &name);
-        let p = format_num(*price);
-        let pw = fonts.width(Weight::Semibold, 12.5 * s, &p);
-        let del = [w - pad - 28.0 * s, oy + 2.0 * s, 22.0 * s, 22.0 * s];
-        fonts.draw(&mut pixmap, Weight::Semibold, 12.5 * s, paint::GOLD, del[0] - pw - 8.0 * s, oy + 16.0 * s, &p);
-        fonts.draw(&mut pixmap, Weight::Regular, 14.0 * s, paint::MUTED, del[0] + 5.0 * s, oy + 17.0 * s, "×");
-        ui.widgets.push((WidgetId::DelOverride(id.clone()), del));
-        oy += 28.0 * s;
+    let box_h = 128.0 * s;
+    let ov_box = [pad, y, w - pad * 2.0, box_h];
+    paint::fill_round(&mut pixmap, ov_box[0], ov_box[1], ov_box[2], ov_box[3], 10.0 * s, paint::BG_RAISED);
+    ui.widgets.push((WidgetId::Overrides, ov_box));
+    let row_h = 28.0 * s;
+    let rows: Vec<(&String, &i64)> = cfg.overrides.iter().collect();
+    let max_scroll = ((rows.len() as f32 * row_h) - (box_h - 10.0 * s)).max(0.0) as i32;
+    ui.override_scroll = ui.override_scroll.clamp(0, max_scroll);
+    if rows.is_empty() {
+        fonts.draw(
+            &mut pixmap,
+            Weight::Regular,
+            12.5 * s,
+            paint::MUTED,
+            pad + 10.0 * s,
+            y + 22.0 * s,
+            "Пока пусто. Аукционная цена подставится сама.",
+        );
+    } else {
+        let mut oy = y + 6.0 * s - ui.override_scroll as f32;
+        for (id, price) in rows {
+            if oy + row_h > y && oy < y + box_h {
+                let row = [pad + 4.0 * s, oy, w - pad * 2.0 - 8.0 * s, row_h - 2.0 * s];
+                if ui.selected.as_deref() == Some(id.as_str()) {
+                    paint::fill_round(&mut pixmap, row[0], row[1], row[2], row[3], 6.0 * s, paint::BG_ROW_ON);
+                }
+                let name = catalog.and_then(|c| c.get(id)).map(|it| it.name.as_str()).unwrap_or(id.as_str());
+                let name = fonts.ellipsize(Weight::Regular, 12.5 * s, name, w - pad * 2.0 - 190.0 * s);
+                fonts.draw(&mut pixmap, Weight::Regular, 12.5 * s, paint::TEXT, pad + 12.0 * s, oy + 18.0 * s, &name);
+                let p = format_num(*price);
+                let pw = fonts.width(Weight::Semibold, 12.5 * s, &p);
+                let del = [w - pad - 30.0 * s, oy + 3.0 * s, 22.0 * s, 22.0 * s];
+                let price_x = del[0] - pw - 10.0 * s;
+                fonts.draw(&mut pixmap, Weight::Semibold, 12.5 * s, paint::GOLD, price_x, oy + 18.0 * s, &p);
+                fonts.draw(&mut pixmap, Weight::Regular, 14.0 * s, paint::MUTED, del[0] + 5.0 * s, oy + 18.0 * s, "×");
+                // Row body edits; × deletes. Keep hitboxes from overlapping the price text.
+                let edit = [row[0], row[1], (del[0] - row[0] - 4.0 * s).max(40.0 * s), row[3]];
+                ui.widgets.push((WidgetId::EditOverride(id.clone()), edit));
+                ui.widgets.push((WidgetId::DelOverride(id.clone()), del));
+            }
+            oy += row_h;
+        }
     }
     y += box_h + 14.0 * s;
 
@@ -307,7 +336,7 @@ pub fn render_book(
         paint::MUTED,
         pad,
         y + 12.0 * s,
-        "Ctrl+Shift+N тишина   Ctrl+Shift+H скрыть   Ctrl+Shift+Q выход",
+        "Ctrl+Shift+H скрыть/тишина   Ctrl+Shift+Q выход",
     );
 
     BookView { pixmap, width: w, height: h }
@@ -393,12 +422,30 @@ pub fn on_click(ui: &mut BookUi, x: f32, y: f32, cfg: &mut Config, catalog: Opti
             ui.cursor = ui.price.chars().count();
             BookCmd::None
         }
+        WidgetId::EditOverride(id) => {
+            ui.selected = Some(id.clone());
+            if let Some(cat) = catalog {
+                if let Some(item) = cat.get(&id) {
+                    ui.search = item.name.clone();
+                    if ui.alias.is_empty() {
+                        ui.alias = item.name.clone();
+                    }
+                }
+            }
+            if let Some(price) = cfg.overrides.get(&id) {
+                ui.price = price.to_string();
+            }
+            ui.focus = Focus::Price;
+            ui.cursor = ui.price.chars().count();
+            ui.status = "Правим цену — Enter или «Поставить»".into();
+            BookCmd::None
+        }
         WidgetId::DelOverride(id) => {
             cfg.overrides.remove(&id);
             ui.status = "Цена убрана".into();
             BookCmd::Save
         }
-        WidgetId::Results => BookCmd::None,
+        WidgetId::Results | WidgetId::Overrides => BookCmd::None,
     }
 }
 
@@ -505,6 +552,12 @@ pub fn on_wheel(ui: &mut BookUi, x: f32, y: f32, delta: i32) {
     if let Some((_, rect)) = ui.widgets.iter().find(|(id, _)| *id == WidgetId::Results) {
         if point_in(x, y, *rect) {
             ui.result_scroll = (ui.result_scroll - delta).max(0);
+            return;
+        }
+    }
+    if let Some((_, rect)) = ui.widgets.iter().find(|(id, _)| *id == WidgetId::Overrides) {
+        if point_in(x, y, *rect) {
+            ui.override_scroll = (ui.override_scroll - delta).max(0);
         }
     }
 }

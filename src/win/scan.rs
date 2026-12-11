@@ -642,9 +642,10 @@ fn read_plate_with(
     rect: Rect,
     catalog: Option<&stalcraft_trade::catalog::Catalog>,
 ) -> String {
-    // Digits come from glyph templates — Windows OCR invents «харз» / «х Е».
+    // Digits come from glyph templates (+ contrast plate). WinOCR invents «харз» / «ЗВО».
     let mark = stalcraft_trade::qty::read_mark(img, rect);
-    let qty = mark.map(|(q, _)| q);
+    let fused_qty = stalcraft_trade::qty::read(img, rect);
+    let mut qty = fused_qty.or_else(|| mark.map(|(q, _)| q));
     // The name ends right before the «x» mark.
     let name_rect = match mark {
         Some((_, mark_x)) if mark_x - rect.x >= 16 => Rect {
@@ -660,13 +661,15 @@ fn read_plate_with(
     if let (Some(fp), Some(_)) = (&fp, catalog) {
         if let Some(hit) = cache_lookup(fp) {
             note(&format!("cache {hit:?}"));
-            return match hit {
-                None => String::new(),
-                Some(name) => match qty {
-                    Some(q) => format!("{name} x {q}"),
-                    None => name,
-                },
-            };
+            match hit {
+                None => return String::new(),
+                Some(name) => {
+                    if let Some(q) = qty {
+                        return format!("{name} x {q}");
+                    }
+                    // Glyph qty missed (common on TV for «482») — keep going for OCR digits.
+                }
+            }
         }
     }
     let mut cands: Vec<String> = Vec::new();
@@ -757,6 +760,17 @@ fn read_plate_with(
                 best = code;
             }
         }
+    }
+    // Prefer OCR digit run when WinOCR wrote lookalikes («ЗВО» → 380) that beat glyphs.
+    if let Some(ocr_q) = cands.iter().filter_map(|c| trailing_qty_digits(c)).max() {
+        qty = match qty {
+            Some(g) if g != ocr_q && (g.to_string().len() == ocr_q.to_string().len()) => {
+                note(&format!("ocr-qty {g}->{ocr_q}"));
+                Some(ocr_q)
+            }
+            None => Some(ocr_q),
+            other => other,
+        };
     }
     if parse::looks_like_junk(&best) {
         note(&format!("junk {best:?}"));
@@ -898,11 +912,59 @@ fn finalize_line(raw: &str, glyph_qty: Option<u32>) -> String {
         out.push_str(rank.label());
         out.push(')');
     }
-    let qty = glyph_qty.unwrap_or(parsed.qty);
+    // Glyph qty wins when OCR mangled «x N». If both look real and disagree,
+    // prefer the OCR digit run — gray TV fonts sometimes fool templates.
+    let qty = match (glyph_qty, parsed.qty) {
+        (Some(g), o) if o > 1 && g != o && trailing_qty_digits(raw) == Some(o) => o,
+        (Some(g), _) => g,
+        (None, o) => o,
+    };
     if glyph_qty.is_some() || parsed.qty > 1 {
         out.push_str(&format!(" x {qty}"));
     }
     out
+}
+
+fn trailing_qty_digits(raw: &str) -> Option<u32> {
+    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    let chars: Vec<char> = compact.chars().collect();
+    let mut i = chars.len();
+    while i > 0 && (chars[i - 1].is_ascii_digit() || ocr_digit(chars[i - 1]).is_some()) {
+        i -= 1;
+    }
+    if i == chars.len() || i == 0 {
+        return None;
+    }
+    if !is_qty_mark_char(chars[i - 1]) {
+        return None;
+    }
+    let mut digits = String::new();
+    for &ch in &chars[i..] {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if let Some(d) = ocr_digit(ch) {
+            digits.push(d);
+        } else {
+            return None;
+        }
+    }
+    let qty: u32 = digits.parse().ok()?;
+    (1..=1_000_000).contains(&qty).then_some(qty)
+}
+
+/// WinOCR often paints Latin/Cyrillic lookalikes instead of gray digits («ЗВО» → 380).
+fn ocr_digit(ch: char) -> Option<char> {
+    match ch {
+        'З' | 'з' | 'Э' | 'э' => Some('3'),
+        'В' | 'в' | 'B' | 'b' => Some('8'),
+        'О' | 'о' | 'O' | 'o' | 'D' | 'Q' => Some('0'),
+        'Б' | 'б' | 'G' => Some('6'),
+        'Ч' | 'ч' => Some('4'),
+        'S' | 's' => Some('5'),
+        'I' | 'l' | '|' => Some('1'),
+        'Z' | 'z' => Some('2'),
+        _ => None,
+    }
 }
 
 fn is_qty_mark_char(c: char) -> bool {

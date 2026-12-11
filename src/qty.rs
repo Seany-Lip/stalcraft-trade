@@ -78,57 +78,160 @@ struct Glyph {
 /// Read «x N» at the right end of a list row. None when the row has no
 /// quantity mark (a single item).
 pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
-    read_mark(img, rect).map(|(q, _)| q)
+    // Quantity lives on the right; a tight tail beats a wide one full of name ink.
+    // strip_lines already pads vertically — do not inflate further (380→390).
+    let tight = right_tail(rect, 76);
+    let mid = right_tail(rect, (rect.w * 45 / 100 + 6).max(48));
+    let crops = [tight, mid, rect];
+
+    // Prefer a crop where native glyphs and the contrast plate agree.
+    for r in crops {
+        let n = read_mark(img, r).map(|(q, _)| q);
+        let p = read_plate(&crate::geom::contrast_plate(img, r));
+        if let (Some(a), Some(b)) = (n, p) {
+            if a == b {
+                return Some(a);
+            }
+        }
+    }
+
+    let native_tight = read_mark(img, tight).map(|(q, _)| q);
+    let native = native_tight
+        .or_else(|| read_mark(img, mid).map(|(q, _)| q))
+        .or_else(|| read_mark(img, rect).map(|(q, _)| q));
+    let plate = read_plate(&crate::geom::contrast_plate(img, tight))
+        .or_else(|| read_plate(&crate::geom::contrast_plate(img, mid)))
+        .or_else(|| read_plate(&crate::geom::contrast_plate(img, rect)));
+    match (native, plate, native_tight) {
+        (Some(a), Some(b), _) if a == b => Some(a),
+        // On TV/ultrawide, native often turns 8 into 6; the binary plate is cleaner.
+        (Some(a), Some(b), _) if plate_fixes_six(a, b) => Some(b),
+        // A one-digit tight hit must not beat a real two-digit plate (76 → «3»).
+        (Some(a), Some(b), _) if digits(a) != digits(b) => {
+            if digits(a) >= digits(b) {
+                Some(a)
+            } else {
+                Some(b)
+            }
+        }
+        (_, Some(b), Some(t)) if digits(t) < digits(b) => Some(b),
+        // Same-length: tight native wins over a wide misread (380 vs 360).
+        (_, _, Some(t)) => Some(t),
+        (Some(a), _, _) => Some(a),
+        (None, Some(b), _) => Some(b),
+        _ => None,
+    }
 }
 
-/// Quantity plus the image x where its «x» mark starts, so the caller can crop
-/// the name exactly.
-pub fn read_mark(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32)> {
-    let origin = (rect.x - 1).max(0);
-    let glyphs = segment(img, rect);
-    let (mark, digits) = tail(&glyphs)?;
+fn digits(q: u32) -> usize {
+    q.to_string().len()
+}
+
+fn right_tail(rect: Rect, width: i32) -> Rect {
+    let w = width.min(rect.w).max(24);
+    Rect {
+        x: rect.x + rect.w - w,
+        y: rect.y,
+        w,
+        h: rect.h,
+    }
+}
+
+fn plate_fixes_six(native: u32, plate: u32) -> bool {
+    let n = native.to_string();
+    let p = plate.to_string();
+    n.len() == p.len()
+        && n.len() >= 3
+        && n.chars()
+            .zip(p.chars())
+            .any(|(a, b)| a == '6' && matches!(b, '8' | '9'))
+}
+
+/// Quantity from a black-on-white OCR plate (same glyph templates).
+pub fn read_plate(plate: &crate::geom::Plate) -> Option<u32> {
+    let glyphs = segment_plate(plate);
+    let (_mark, digits) = tail(&glyphs)?;
+    if !(1..=6).contains(&digits.len()) {
+        return None;
+    }
     let mut text = String::new();
     for g in digits {
         let (score, ch) = classify(&g.cells, true);
-        if score < 0.45 {
+        if score < 0.32 {
             return None;
         }
         text.push(ch);
     }
     let qty: u32 = text.parse().ok()?;
+    (1..=1_000_000).contains(&qty).then_some(qty)
+}
+
+/// Quantity plus the image x where its «x» mark starts, so the caller can crop
+/// the name exactly.
+pub fn read_mark(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32)> {
+    // Gray «x N» often sits flush with the right edge of the ink box.
+    let padded = Rect {
+        x: (rect.x - 1).max(0),
+        y: (rect.y - 1).max(0),
+        w: rect.w + 4,
+        h: rect.h + 2,
+    };
+    let origin = padded.x;
+    let glyphs = segment(img, padded);
+    let (mark, digits) = tail(&glyphs)?;
+    if !(1..=6).contains(&digits.len()) {
+        return None;
+    }
+    let mut text = String::new();
+    for g in digits {
+        let (score, ch) = classify(&g.cells, true);
+        // 0.36: TV/ultrawide «4»/«8» sit a hair under the old 0.40 cut.
+        if score < 0.36 {
+            return None;
+        }
+        text.push(ch);
+    }
+    let qty: u32 = text.parse().ok()?;
+    if best_of(&mark.cells, 'x') < 0.30 {
+        return None;
+    }
     (1..=1_000_000).contains(&qty).then_some((qty, origin + mark.x0))
 }
 
 fn tail(glyphs: &[Glyph]) -> Option<(&Glyph, &[Glyph])> {
+    let mut best: Option<(usize, f32)> = None;
     for k in (0..glyphs.len()).rev() {
         let g = &glyphs[k];
         let rest = &glyphs[k + 1..];
-        if rest.is_empty() {
+        if rest.is_empty() || rest.len() > 6 {
             continue;
         }
         let th = rest.iter().map(|t| t.h).max().unwrap_or(0) as f32;
         let tb = rest.iter().map(|t| t.bottom).max().unwrap_or(0);
         let gh = g.h as f32;
         let gw = g.x1 - g.x0;
-        let tall = rest.iter().all(|t| t.h as f32 >= th * 0.8);
-        if tall
-            && gh <= th * 0.8
-            && gh >= th * 0.5
+        let tall = rest.iter().all(|t| t.h as f32 >= th * 0.75);
+        if !(tall
+            && gh <= th * 0.92
+            && gh >= th * 0.38
             && gw >= 3
-            && gw as f32 <= th
-            && (g.bottom - tb).abs() <= 1
-            && rest[0].x0 - g.x1 >= 2
+            && gw as f32 <= th * 1.15
+            && (g.bottom - tb).abs() <= 3
+            && rest[0].x0 - g.x1 >= 1)
         {
-            if best_of(&g.cells, 'x') < 0.4 {
-                return None;
-            }
-            return Some((g, rest));
+            continue;
         }
-        if gh < th * 0.8 {
-            return None;
+        let x_score = best_of(&g.cells, 'x');
+        if x_score < 0.30 {
+            continue;
+        }
+        // Prefer the rightmost plausible «x» (quantity lives at the end).
+        let rank = x_score + k as f32 * 0.001;
+        if best.map(|(_, s)| rank > s).unwrap_or(true) {
+            best = Some((k, rank));
         }
     }
-    None
+    best.map(|(k, _)| (&glyphs[k], &glyphs[k + 1..]))
 }
 
 fn segment(img: RgbImage<'_>, rect: Rect) -> Vec<Glyph> {
@@ -157,21 +260,46 @@ fn segment(img: RgbImage<'_>, rect: Rect) -> Vec<Glyph> {
     let mut sorted = lu.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let bg = sorted[sorted.len() / 2];
+    // Soft enough for dim gray qty on TV/ultrawide, tight enough to keep 1920 stable.
     let v: Vec<f32> = lu
         .iter()
         .zip(&neutral)
-        .map(|(&l, &n)| if n { ((l - bg - 18.0) / 55.0).clamp(0.0, 1.0) } else { 0.0 })
+        // 10: brighter row panels (gift list on TV) leave dim qty just above the old 14 cut.
+        .map(|(&l, &n)| if n { ((l - bg - 10.0) / 52.0).clamp(0.0, 1.0) } else { 0.0 })
         .collect();
+    glyphs_from_ink(&v, w, h)
+}
+
+fn segment_plate(plate: &crate::geom::Plate) -> Vec<Glyph> {
+    let w = plate.width as usize;
+    let h = plate.height as usize;
+    if w < 4 || h < 4 {
+        return Vec::new();
+    }
+    // Contrast plates are black ink on white — invert to an ink strength map.
+    let mut v = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let lu = (plate.rgba[i] as f32 * 3.0 + plate.rgba[i + 1] as f32 * 6.0 + plate.rgba[i + 2] as f32) / 10.0;
+            // Soft floor so thin gray qty strokes survive upscale.
+            v[y * w + x] = ((230.0 - lu) / 200.0).clamp(0.0, 1.0);
+        }
+    }
+    glyphs_from_ink(&v, w, h)
+}
+
+fn glyphs_from_ink(v: &[f32], w: usize, h: usize) -> Vec<Glyph> {
     let col: Vec<f32> = (0..w).map(|x| (0..h).map(|y| v[y * w + x]).sum()).collect();
     let mut out = Vec::new();
     let mut x = 0usize;
     while x < w {
-        if col[x] <= 0.25 {
+        if col[x] <= 0.18 {
             x += 1;
             continue;
         }
         let a = x;
-        while x < w && col[x] > 0.25 {
+        while x < w && col[x] > 0.18 {
             x += 1;
         }
         let b = x;
@@ -315,5 +443,36 @@ mod tests {
             "_remote/last-frame.png",
             &[None, Some(26), Some(100), None, Some(2), None, Some(6), Some(8), Some(100)],
         );
+        // Friend ultrawide TV (3439×1439): gift rows must keep real quantities.
+        if let Some((img, lines)) = rows_of("_remote/friend/111.png") {
+            assert!(lines.len() >= 3, "111 gift list too short: {}", lines.len());
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(482))),
+                "111 missing 482: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(880))),
+                "111 missing 880: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/friend/222.png") {
+            assert!(lines.len() >= 2, "222 gift list too short: {}", lines.len());
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(380))),
+                "222 missing 380: {qtys:?}"
+            );
+        }
     }
 }

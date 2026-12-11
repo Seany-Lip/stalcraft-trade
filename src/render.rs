@@ -463,7 +463,7 @@ pub fn render_overlay(fonts: &mut Fonts, vm: &ViewModel, scale: f32, scroll: i32
         fy + 12.0 * s,
         hint,
     );
-    let hint2 = "Ctrl+Shift+N тишина   Ctrl+Shift+H скрыть   Ctrl+Shift+Q выход";
+    let hint2 = "Ctrl+Shift+H скрыть/тишина   Ctrl+Shift+Q выход";
     let hw2 = fonts.width(Weight::Regular, 11.5 * s, hint2);
     fonts.draw(
         &mut pixmap,
@@ -758,7 +758,7 @@ fn render_note(fonts: &mut Fonts, vm: &ViewModel, scale: f32) -> Rendered {
         paint::MUTED,
         x + 16.0 * s,
         y + 108.0 * s,
-        "Ctrl+Shift+N тишина · Ctrl+Shift+Q выход",
+        "Ctrl+Shift+H скрыть · Ctrl+Shift+Q выход",
     );
     Rendered {
         pixmap,

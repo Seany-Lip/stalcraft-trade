@@ -508,11 +508,12 @@ fn push_line(
     if lw < min_w || total < lh * 3 {
         return;
     }
-    let pad = 2;
+    let pad_x = 2;
     let rect = Rect {
-        x: region.x + xa - pad,
+        x: region.x + xa - pad_x,
+        // ±1 here; strip_lines adds up to ±2 more from the gap to the next row.
         y: region.y + y0 - 1,
-        w: lw + pad * 2,
+        w: lw + pad_x * 2,
         h: lh + 2,
     };
     out.push(clamp_rect(img, rect));
@@ -564,9 +565,9 @@ fn pixel_is_glyph(img: RgbImage<'_>, x: i32, y: i32) -> bool {
     let lu = luma(p[0], p[1], p[2]);
     let redness = p[0] as i16 - ((p[1] as i16 + p[2] as i16) / 2);
     let red = p[0] > 85 && redness > 38;
-    // "x 100" is gray. On a windowed capture the darker strokes sit near luma 123,
-    // and the bright core is far enough that a 132 cutoff drops the whole quantity.
-    let light = lu > 116.0 && ch < 42 && redness < 28;
+    // "x 100" / gift quantities are gray. On ultrawide / TV captures the stroke
+    // can sit near luma 105–120; keep a soft floor so we don't drop the mark.
+    let light = lu > 102.0 && ch < 48 && redness < 32;
     red || light
 }
 
@@ -863,8 +864,33 @@ pub fn strip_lines(img: RgbImage<'_>, strip: Rect) -> Vec<Rect> {
     // List rows are right-aligned against the trade window; drop stray specks
     // and anything that does not reach close to the right edge of the strip.
     let right = region.right();
-    lines.retain(|l| l.h >= 8 && l.h <= 40 && l.w >= 24 && right - l.right() <= 40);
+    // Drop shadow crumbs (h≈8–10); real list rows are ≥12px even before padding.
+    lines.retain(|l| l.h >= 12 && l.h <= 44 && l.w >= 24 && right - l.right() <= 40);
+    // Grow a little up/down without swallowing the next row (TV fonts need air).
+    pad_lines_vertically(&mut lines, region);
     lines
+}
+
+fn pad_lines_vertically(lines: &mut [Rect], region: Rect) {
+    if lines.is_empty() {
+        return;
+    }
+    let ys: Vec<(i32, i32)> = lines.iter().map(|l| (l.y, l.bottom())).collect();
+    for (i, line) in lines.iter_mut().enumerate() {
+        let prev_bot = if i == 0 { region.y } else { ys[i - 1].1 };
+        let next_top = if i + 1 >= ys.len() {
+            region.bottom()
+        } else {
+            ys[i + 1].0
+        };
+        let room_up = (line.y - prev_bot).max(0);
+        let room_dn = (next_top - line.bottom()).max(0);
+        // Leave a 1px gap so neighbours never touch after padding.
+        let up = room_up.saturating_sub(1).min(3);
+        let dn = room_dn.saturating_sub(1).min(3);
+        line.y -= up;
+        line.h += up + dn;
+    }
 }
 
 /// «Группировать предметы» starts with a checkbox: a square of ink about as
