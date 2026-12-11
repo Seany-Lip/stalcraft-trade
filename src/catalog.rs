@@ -486,22 +486,16 @@ impl Catalog {
     }
 }
 
+/// Canonical gift-size stems, longest / most distinctive first.
+const GIFT_SIZES: &[&str] = &["огромн", "маленьк", "маленк", "скромн", "обычн", "больш"];
+
 /// «Огромный / Большой / Скромный / … подарок» share most letters; OCR noise
 /// otherwise collapses them into each other. Prefer the adjective that matches.
 fn gift_size_pick(cat: &Catalog, key: &str, scored: &[(usize, f32)]) -> Option<MatchKind> {
     if !key.contains("подар") {
         return None;
     }
-    const SIZES: &[&str] = &[
-        "огромн",
-        "больш",
-        "обычн",
-        "скромн",
-        "маленьк",
-        "маленк",
-    ];
-    let key_size = SIZES.iter().find(|s| key.contains(*s)).copied();
-    let Some(want) = key_size else {
+    let Some(want) = gift_size_stem(key) else {
         return None;
     };
     let mut hits = Vec::new();
@@ -510,15 +504,15 @@ fn gift_size_pick(cat: &Catalog, key: &str, scored: &[(usize, f32)]) -> Option<M
         if !name.contains("подар") {
             continue;
         }
-        if name.contains(want) {
-            hits.push((*i, *score));
+        if gift_stem_matches(name, want) {
+            hits.push((*i, *score + 0.02)); // slight bias to size-agreeing hit
         }
     }
     if hits.is_empty() {
-        // Exact adjective in the OCR string → only keep catalog gifts with it,
+        // Adjective in the OCR string → only keep catalog gifts with it,
         // even if fuzzy score preferred a sibling size.
         for (i, item) in cat.items.iter().enumerate() {
-            if item.norm.contains("подар") && item.norm.contains(want) {
+            if item.norm.contains("подар") && gift_stem_matches(&item.norm, want) {
                 hits.push((i, 1.0));
             }
         }
@@ -528,6 +522,48 @@ fn gift_size_pick(cat: &Catalog, key: &str, scored: &[(usize, f32)]) -> Option<M
     }
     hits.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     Some(narrow(cat, &[hits[0].0], None, false))
+}
+
+fn gift_stem_matches(name: &str, want: &str) -> bool {
+    if name.contains(want) {
+        return true;
+    }
+    // «маленьк» / «маленк» are the same size.
+    if want.starts_with("мален") {
+        return name.contains("маленьк") || name.contains("маленк");
+    }
+    false
+}
+
+/// Pick gift size from OCR, tolerant to missing soft signs and 1–2 letter slips.
+fn gift_size_stem(key: &str) -> Option<&'static str> {
+    for stem in GIFT_SIZES {
+        if key.contains(stem) {
+            return Some(stem);
+        }
+    }
+    // OCR often drops soft sign / swaps a letter: «огроиный», «скроиный», «обычныи».
+    let mut best: Option<(&'static str, usize)> = None;
+    for word in key.split_whitespace() {
+        let w: String = word.chars().take(8).collect();
+        if w.chars().count() < 4 {
+            continue;
+        }
+        for stem in GIFT_SIZES {
+            let d = levenshtein(
+                &w.chars().collect::<Vec<_>>(),
+                &stem.chars().collect::<Vec<_>>(),
+            );
+            let max_d = if stem.chars().count() >= 6 { 2 } else { 1 };
+            if d <= max_d {
+                match best {
+                    Some((_, bd)) if d >= bd => {}
+                    _ => best = Some((*stem, d)),
+                }
+            }
+        }
+    }
+    best.map(|(s, _)| s)
 }
 
 fn snap_words_of(key: &str) -> Vec<String> {
@@ -745,9 +781,23 @@ mod tests {
         let cases = [
             ("Огромный подарок", "AeEpXAZ4"),
             ("Большой подарок", "5d61baiZ"),
+            ("Обычный подарок", "IdroEtY1"),
             ("Скромный подарок", "TiMWJOSf"),
+            ("Маленький подарок", "X3cL3eHN"),
             ("Огромный псдарок", "AeEpXAZ4"),
             ("Большой псдарок", "5d61baiZ"),
+            // Discord ewrpp failure: OCR mush must not snap to the wrong gift size.
+            ("Огромный подарок x 380", "AeEpXAZ4"),
+            ("Большой подарок x 482", "5d61baiZ"),
+            ("Огромныи подарок", "AeEpXAZ4"),
+            ("Обычныи подарок", "IdroEtY1"),
+            ("Маленкий подарок", "X3cL3eHN"),
+            ("Скроиный подарок", "TiMWJOSf"),
+            ("Огроиный подарок x 215", "AeEpXAZ4"),
+            ("Огромный подарок x 11", "AeEpXAZ4"),
+            ("Большой подарок x 21", "5d61baiZ"),
+            ("Обычный подарок x 5", "IdroEtY1"),
+            ("Скромный подарок x 5", "TiMWJOSf"),
         ];
         for (name, id) in cases {
             let (_n, _, hit) = cat.resolve(name, 1, None, &aliases);

@@ -32,7 +32,12 @@ const BANK: &[(char, [u8; CELLS])] = &[
     ('3', [49, 233, 229, 229, 230, 55, 185, 91, 0, 0, 0, 219, 144, 0, 0, 0, 0, 219, 0, 0, 37, 87, 98, 151, 0, 0, 46, 109, 123, 134, 48, 0, 0, 0, 0, 219, 177, 0, 0, 0, 0, 219, 201, 16, 0, 0, 26, 224, 31, 113, 203, 222, 183, 46]),
     ('4', [0, 0, 0, 32, 181, 195, 0, 0, 22, 138, 64, 115, 0, 18, 125, 88, 1, 143, 6, 90, 143, 23, 15, 147, 26, 158, 58, 0, 29, 150, 147, 77, 19, 45, 50, 151, 157, 22, 55, 66, 62, 205, 26, 6, 13, 12, 12, 151, 0, 0, 0, 0, 24, 154]),
     ('4', [0, 0, 0, 15, 179, 253, 0, 0, 16, 155, 131, 231, 0, 8, 103, 166, 39, 219, 1, 47, 155, 66, 0, 219, 19, 134, 78, 0, 0, 219, 109, 169, 27, 67, 77, 229, 141, 95, 57, 96, 101, 233, 27, 14, 13, 18, 18, 221, 0, 0, 0, 0, 0, 207]),
+    
     ('5', [31, 173, 209, 207, 210, 143, 87, 115, 1, 0, 15, 131, 117, 55, 1, 2, 9, 75, 138, 111, 89, 91, 92, 42, 152, 145, 110, 105, 124, 130, 32, 6, 1, 0, 12, 147, 122, 15, 0, 0, 6, 136, 105, 100, 0, 1, 28, 191, 13, 74, 177, 211, 175, 44]),
+    // Real gift-list «5» harvested from Discord ultrawide gift trades.
+    ('5', [100, 144, 130, 130, 130, 64, 109, 37, 0, 0, 0, 0, 92, 2, 30, 44, 16, 0, 124, 99, 69, 40, 119, 46, 43, 12, 7, 2, 31, 51, 7, 0, 0, 0, 33, 72, 71, 8, 0, 0, 37, 64, 108, 46, 6, 16, 107, 56, 26, 38, 90, 123, 72, 10]),
+    ('5', [43, 170, 206, 203, 179, 42, 136, 75, 0, 0, 45, 51, 161, 0, 0, 0, 17, 8, 187, 26, 71, 73, 44, 6, 212, 73, 89, 92, 118, 38, 208, 33, 0, 0, 74, 38, 191, 0, 0, 0, 54, 47, 173, 0, 0, 0, 74, 45, 140, 113, 69, 94, 189, 62]),
+    ('5', [211, 188, 188, 188, 188, 187, 219, 0, 0, 0, 0, 0, 219, 2, 31, 65, 47, 6, 238, 130, 117, 114, 155, 177, 140, 16, 13, 10, 16, 219, 15, 0, 0, 0, 0, 200, 129, 0, 0, 0, 0, 206, 226, 43, 22, 32, 87, 234, 67, 119, 139, 156, 139, 59]),
     ('6', [36, 220, 229, 229, 230, 238, 104, 139, 0, 0, 0, 146, 171, 4, 2, 4, 1, 96, 206, 80, 100, 98, 101, 84, 222, 135, 121, 112, 123, 214, 207, 28, 0, 0, 0, 191, 184, 0, 0, 0, 0, 183, 124, 146, 0, 0, 40, 220, 23, 123, 191, 230, 202, 49]),
     ('6', [12, 138, 230, 230, 229, 112, 64, 128, 0, 0, 0, 158, 65, 126, 0, 1, 0, 62, 73, 175, 95, 88, 99, 25, 80, 191, 119, 106, 124, 97, 78, 124, 0, 0, 0, 167, 67, 126, 0, 0, 0, 191, 64, 128, 0, 0, 91, 187, 6, 62, 177, 222, 165, 45]),
     ('6', [30, 199, 229, 229, 230, 240, 86, 148, 0, 0, 0, 112, 148, 10, 0, 0, 0, 75, 170, 72, 95, 86, 97, 87, 191, 147, 119, 107, 122, 205, 176, 46, 0, 0, 0, 152, 146, 0, 0, 0, 0, 138, 72, 146, 0, 0, 2, 204, 13, 98, 189, 230, 192, 47]),
@@ -398,7 +403,93 @@ fn classify(g: &[f32; CELLS], digits_only: bool) -> (f32, char) {
         let left = (3..6).map(|r| g[r * GW]).sum::<f32>() / 3.0 / peak;
         best.1 = if left < 0.2 { '3' } else { '8' };
     }
+    // Open-top «4» nearly ties «1» on TV fonts (0.284 vs 0.287); crossbar → 4.
+    if best.1 == '1' {
+        let peak = g.iter().cloned().fold(1e-6, f32::max);
+        let four = best_of(g, '4');
+        let one = best.0;
+        let cross = (0..GW).map(|c| g[6 * GW + c]).sum::<f32>() / GW as f32 / peak;
+        // Stem often sits in the last two columns after resample padding.
+        let right = (0..GH)
+            .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
+            .sum::<f32>()
+            / GH as f32
+            / peak;
+        if one < 0.40 && four + 0.02 >= one && cross > 0.40 && right > 0.18 {
+            // Boost past the plate threshold — shape evidence is the crossbar, not NCC.
+            best = (four.max(0.40), '4');
+        }
+    }
+    // Gift qtys on Discord/TV: lone «5» and trailing «5» (215) collapse into «6»
+    // because the bank has one weak synthesized 5 vs many real 6s.
+    if matches!(best.1, '5' | '6') {
+        best = disambiguate_five_six(g, best);
+    }
     best
+}
+
+/// Shape vote when NCC prefers «6» over a real «5» (gift qtys: 5, 215, …).
+fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
+    let five = best_of(g, '5');
+    let six = best_of(g, '6');
+    if five < 0.30 && six < 0.30 {
+        return best;
+    }
+    let peak = g.iter().cloned().fold(1e-6, f32::max);
+    // Flat top bar across the glyph — hallmark of this font's «5».
+    let top0 = (0..GW).map(|c| g[c]).sum::<f32>() / GW as f32 / peak;
+    let top = (0..GW)
+        .map(|c| g[c].max(g[GW + c]))
+        .sum::<f32>()
+        / GW as f32
+        / peak;
+    // Row 1 after the left stem is empty on both; row 2–3 left density differs.
+    let left_lower = (5..GH).map(|r| g[r * GW].max(g[r * GW + 1])).sum::<f32>()
+        / (GH - 5) as f32
+        / peak;
+    // Upper-left stem only (rows 0–3) vs full-height stem of «6».
+    let left_upper = (0..4).map(|r| g[r * GW]).sum::<f32>() / 4.0 / peak;
+    let left_full = (0..GH).map(|r| g[r * GW]).sum::<f32>() / GH as f32 / peak;
+
+    // Prefer «5» when templates agree closely and the top bar is flat/full.
+    if five + 0.02 >= six && top0 > 0.55 && top > 0.55 {
+        return (five.max(0.36), '5');
+    }
+    if best.1 == '6' && five + 0.05 >= six && top0 > 0.48 && left_upper > left_lower + 0.08 {
+        return (five.max(0.36), '5');
+    }
+    // Prefer «6» when the left stem runs the full height and 6 wins clearly.
+    if best.1 == '5' && six > five + 0.03 && left_full > 0.45 && left_lower > 0.40 && top0 < 0.70 {
+        return (six, '6');
+    }
+    best
+}
+
+/// Debug/harvest: classify each glyph in the qty tail (mark + digits).
+pub fn dump_tail(img: RgbImage<'_>, rect: Rect) -> Option<Vec<(char, [u8; CELLS])>> {
+    let tight = right_tail(rect, 76);
+    let padded = Rect {
+        x: (tight.x - 1).max(0),
+        y: (tight.y - 1).max(0),
+        w: tight.w + 4,
+        h: tight.h + 2,
+    };
+    let glyphs = segment(img, padded);
+    let (mark, digits) = tail(&glyphs)?;
+    let mut out = Vec::with_capacity(1 + digits.len());
+    let push = |g: &Glyph, out: &mut Vec<(char, [u8; CELLS])>| {
+        let (_, ch) = classify(&g.cells, false);
+        let mut cells = [0u8; CELLS];
+        for i in 0..CELLS {
+            cells[i] = (g.cells[i].clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        out.push((ch, cells));
+    };
+    push(mark, &mut out);
+    for g in digits {
+        push(g, &mut out);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -473,6 +564,89 @@ mod tests {
                 qtys.iter().any(|q| matches!(q, Some(380))),
                 "222 missing 380: {qtys:?}"
             );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(482))),
+                "222 missing 482: {qtys:?}"
+            );
         }
+        // Gift qty regressions: «5» must not become «6», «215» not «216».
+        for path in [
+            "_remote/ewrpp3/gifts-multi-qty.png",
+            "examples/screens/gifts-multi-qty.jpg",
+        ] {
+            let Some((img, lines)) = rows_of(path) else {
+                continue;
+            };
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().filter(|q| matches!(q, Some(5))).count() >= 2,
+                "{path}: need two ×5 gifts: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(11))),
+                "{path}: missing 11: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(21))),
+                "{path}: missing 21: {qtys:?}"
+            );
+            assert!(
+                !qtys.iter().any(|q| matches!(q, Some(6))),
+                "{path}: must not read 5 as 6: {qtys:?}"
+            );
+        }
+        for path in [
+            "_remote/ewrpp3/gifts-huge-215.png",
+            "examples/screens/gifts-huge-215.jpg",
+        ] {
+            let Some((img, lines)) = rows_of(path) else {
+                continue;
+            };
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(215))),
+                "{path}: missing 215: {qtys:?}"
+            );
+            assert!(
+                !qtys.iter().any(|q| matches!(q, Some(216))),
+                "{path}: must not read 215 as 216: {qtys:?}"
+            );
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod check_222_bolsh {
+    use super::*;
+    #[test]
+    fn reads_482_on_friend_ultrawide() {
+        let path = "_remote/friend/222.png";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let img = image::open(path).unwrap().to_rgb8();
+        let rgb = RgbImage {
+            w: img.width(),
+            h: img.height(),
+            data: img.as_raw(),
+        };
+        let r = Rect {
+            x: 386,
+            y: 957,
+            w: 267,
+            h: 22,
+        };
+        assert_eq!(read(rgb, r), Some(482));
     }
 }
