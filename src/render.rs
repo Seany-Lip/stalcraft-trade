@@ -8,6 +8,9 @@ use crate::paint::{self, swatch_for};
 use crate::text::{Fonts, Weight};
 use crate::trade::{RowSource, RowVal, Section, SideValuation};
 
+/// Shown next to the overlay title so releases are recognizable on-screen.
+const VERSION_LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenMode {
     Trade,
@@ -355,7 +358,7 @@ pub fn render_overlay(fonts: &mut Fonts, vm: &ViewModel, scale: f32, scroll: i32
         cy + 12.0 * s,
         "ОЦЕНКА ОБМЕНА",
     );
-    let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let ver = VERSION_LABEL;
     let title_w = fonts.width(Weight::Semibold, 12.0 * s, "ОЦЕНКА ОБМЕНА");
     fonts.draw(
         &mut pixmap,
@@ -364,7 +367,7 @@ pub fn render_overlay(fonts: &mut Fonts, vm: &ViewModel, scale: f32, scroll: i32
         paint::MUTED,
         x + pad + title_w + 8.0 * s,
         cy + 12.0 * s,
-        &ver,
+        ver,
     );
     let region = format!("{}  ·  {}", vm.region, vm.clock);
     let rw = fonts.width(Weight::Regular, 12.5 * s, &region);
@@ -743,7 +746,6 @@ fn render_note(fonts: &mut Fonts, vm: &ViewModel, scale: f32) -> Rendered {
         _ => "Окно обмена не видно",
     };
     fonts.draw(&mut pixmap, Weight::Semibold, 16.0 * s, paint::TEXT, x + 16.0 * s, y + 32.0 * s, title);
-    let ver = format!("v{}", env!("CARGO_PKG_VERSION"));
     let tw = fonts.width(Weight::Semibold, 16.0 * s, title);
     fonts.draw(
         &mut pixmap,
@@ -752,7 +754,7 @@ fn render_note(fonts: &mut Fonts, vm: &ViewModel, scale: f32) -> Rendered {
         paint::MUTED,
         x + 16.0 * s + tw + 8.0 * s,
         y + 32.0 * s,
-        &ver,
+        VERSION_LABEL,
     );
     let body = if vm.status.is_empty() {
         match vm.mode {
