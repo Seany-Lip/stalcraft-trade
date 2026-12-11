@@ -27,7 +27,7 @@ fn main() {
         r#"[{"id":"jRe3XTrk","name":{"ru":"Набор компонентов брони (Мастер)"},"color":"RANK_MASTER"},{"id":"iUV5K3Nk","name":{"ru":"Набор компонентов брони (Ветеран)"},"color":"DEFAULT"},{"id":"2w5jGvy7","name":{"ru":"Компонент оружия (Мастер)"},"color":"DEFAULT"},{"id":"zyv9","name":{"ru":"Кисель"},"color":"DEFAULT"}]"#.as_bytes(),
     )
     .unwrap();
-    let book = render_book(&mut fonts, &mut ui, &cfg, Some(&catalog), 2.0, true);
+    let book = render_book(&mut fonts, &mut ui, &cfg, Some(&catalog), 2.0, true, "Монитор: авто");
     save_png(&book.pixmap, "target/preview-book.png");
     println!("preview written");
 }

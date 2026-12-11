@@ -1,7 +1,8 @@
+use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, TRUE};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
+    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONULL, DIB_RGB_COLORS, SRCCOPY,
 };
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -24,23 +25,97 @@ pub struct Frame {
     pub hwnd: isize,
 }
 
-pub fn grab_game() -> Result<Frame, String> {
-    let hwnd = find_game().ok_or_else(|| "окно STALCRAFT не найдено".to_string())?;
+#[derive(Clone, Debug)]
+pub struct MonitorInfo {
+    pub index: u32,
+    pub primary: bool,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl MonitorInfo {
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+
+    pub fn work(&self) -> (i32, i32, i32, i32) {
+        (self.left, self.top, self.right, self.bottom)
+    }
+}
+
+/// Displays in Windows enumeration order (0 = first).
+pub fn list_monitors() -> Vec<MonitorInfo> {
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_monitors),
+            LPARAM(&mut out as *mut _ as isize),
+        );
+    }
+    out
+}
+
+unsafe extern "system" fn enum_monitors(
+    monitor: HMONITOR,
+    _hdc: HDC,
+    _rc: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let out = &mut *(lparam.0 as *mut Vec<MonitorInfo>);
+    let mut info = MONITORINFOEXW {
+        monitorInfo: MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFOEXW>() as u32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    if GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO).as_bool() {
+        let rc = info.monitorInfo.rcMonitor;
+        let primary = (info.monitorInfo.dwFlags & 1) != 0; // MONITORINFOF_PRIMARY
+        out.push(MonitorInfo {
+            index: out.len() as u32,
+            primary,
+            left: rc.left,
+            top: rc.top,
+            right: rc.right,
+            bottom: rc.bottom,
+        });
+    }
+    TRUE
+}
+
+pub fn grab_game(prefer_monitor: i32) -> Result<Frame, String> {
+    let hwnd = find_game(prefer_monitor).ok_or_else(|| "окно STALCRAFT не найдено".to_string())?;
     grab_hwnd(hwnd, true)
 }
 
 /// Other candidate windows (a trade screenshot behind the game). PrintWindow only:
 /// a screen blit would copy whatever covers it, i.e. the game itself.
-pub fn grab_alts(skip: isize) -> Vec<Frame> {
+pub fn grab_alts(skip: isize, prefer_monitor: i32) -> Vec<Frame> {
     let mut all: Vec<(HWND, i64)> = Vec::new();
+    let mut bag = EnumBag {
+        prefer: prefer_monitor,
+        best: None,
+        all: Some(&mut all),
+    };
     unsafe {
-        let _ = EnumWindows(Some(enum_proc_all), LPARAM(&mut all as *mut _ as isize));
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut bag as *mut _ as isize));
     }
     all.sort_by(|a, b| b.1.cmp(&a.1));
     all.into_iter()
         .filter(|(h, _)| hwnd_bits(*h) != skip)
         .filter_map(|(h, _)| grab_hwnd(h, false).ok())
         .collect()
+}
+
+struct EnumBag<'a> {
+    prefer: i32,
+    best: Option<(HWND, i64)>,
+    all: Option<&'a mut Vec<(HWND, i64)>>,
 }
 
 fn grab_hwnd(hwnd: HWND, allow_blit: bool) -> Result<Frame, String> {
@@ -61,12 +136,61 @@ fn grab_hwnd(hwnd: HWND, allow_blit: bool) -> Result<Frame, String> {
     })
 }
 
-pub fn find_game() -> Option<HWND> {
-    let mut best: Option<(HWND, i64)> = None;
+pub fn find_game(prefer_monitor: i32) -> Option<HWND> {
+    let mut bag = EnumBag {
+        prefer: prefer_monitor,
+        best: None,
+        all: None,
+    };
     unsafe {
-        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut best as *mut _ as isize));
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut bag as *mut _ as isize));
     }
-    best.map(|(hwnd, _)| hwnd)
+    bag.best.map(|(hwnd, _)| hwnd)
+}
+
+fn score_candidate(hwnd: HWND, prefer_monitor: i32) -> Option<i64> {
+    if !(unsafe { IsWindowVisible(hwnd).as_bool() }
+        && !unsafe { IsIconic(hwnd).as_bool() }
+        && !cloaked(hwnd)
+        && !our_window(hwnd))
+    {
+        return None;
+    }
+    let title = window_title(hwnd);
+    let title_ok = title.as_deref().is_some_and(title_matches);
+    let process_ok = process_matches(hwnd);
+    let shot_ok = title.as_deref().is_some_and(screenshot_training);
+    if !(title_ok || process_ok || shot_ok) {
+        return None;
+    }
+    let (ox, oy, w, h) = client_box(hwnd)?;
+    if shot_ok && !title_ok && !process_ok && (w < 900 || h < 700) {
+        return None;
+    }
+    let area = w as i64 * h as i64;
+    // Live game wins over a Photos screenshot used for training.
+    let mut score = area
+        + if title_ok {
+            1_000_000_000
+        } else if process_ok {
+            500_000_000
+        } else {
+            100_000_000
+        };
+    if prefer_monitor >= 0 {
+        let monitors = list_monitors();
+        if let Some(mon) = monitors.get(prefer_monitor as usize) {
+            let cx = ox + w as i32 / 2;
+            let cy = oy + h as i32 / 2;
+            if mon.contains(cx, cy) {
+                score += 2_000_000_000;
+            } else {
+                // Soft penalty: still usable if nothing sits on the chosen display.
+                score -= 750_000_000;
+            }
+        }
+    }
+    Some(score)
 }
 
 /// True when a STALZONE/STALCRAFT process window exists but is minimized.
@@ -91,63 +215,48 @@ unsafe extern "system" fn enum_minimized(hwnd: HWND, lparam: LPARAM) -> windows:
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-    let best = &mut *(lparam.0 as *mut Option<(HWND, i64)>);
-    if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !cloaked(hwnd) && !our_window(hwnd) {
-        let title = window_title(hwnd);
-        let title_ok = title.as_deref().is_some_and(title_matches);
-        let process_ok = process_matches(hwnd);
-        let shot_ok = title.as_deref().is_some_and(screenshot_training);
-        if title_ok || process_ok || shot_ok {
-            if let Some((_, _, w, h)) = client_box(hwnd) {
-                if shot_ok && !title_ok && !process_ok && (w < 900 || h < 700) {
-                    return TRUE;
-                }
-                let area = w as i64 * h as i64;
-                // Live game wins over a Photos screenshot used for training.
-                let score = area
-                    + if title_ok {
-                        1_000_000_000
-                    } else if process_ok {
-                        500_000_000
-                    } else {
-                        100_000_000
-                    };
-                if score > best.map(|(_, a)| a).unwrap_or(0) {
-                    *best = Some((hwnd, score));
-                }
-            }
+    let bag = &mut *(lparam.0 as *mut EnumBag<'_>);
+    if let Some(score) = score_candidate(hwnd, bag.prefer) {
+        if let Some(all) = bag.all.as_mut() {
+            all.push((hwnd, score));
+        }
+        if score > bag.best.map(|(_, a)| a).unwrap_or(i64::MIN) {
+            bag.best = Some((hwnd, score));
         }
     }
     TRUE
 }
 
-unsafe extern "system" fn enum_proc_all(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-    let all = &mut *(lparam.0 as *mut Vec<(HWND, i64)>);
-    if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !cloaked(hwnd) && !our_window(hwnd) {
-        let title = window_title(hwnd);
-        let title_ok = title.as_deref().is_some_and(title_matches);
-        let process_ok = process_matches(hwnd);
-        let shot_ok = title.as_deref().is_some_and(screenshot_training);
-        if title_ok || process_ok || shot_ok {
-            if let Some((_, _, w, h)) = client_box(hwnd) {
-                if shot_ok && !title_ok && !process_ok && (w < 900 || h < 700) {
-                    return TRUE;
-                }
-                let area = w as i64 * h as i64;
-                // Live game wins over a Photos screenshot used for training.
-                let score = area
-                    + if title_ok {
-                        1_000_000_000
-                    } else if process_ok {
-                        500_000_000
-                    } else {
-                        100_000_000
-                    };
-                all.push((hwnd, score));
-            }
+/// Work area of the preferred monitor, or None for auto.
+pub fn preferred_monitor_work(prefer: i32) -> Option<(i32, i32, i32, i32)> {
+    if prefer < 0 {
+        return None;
+    }
+    let monitors = list_monitors();
+    monitors.get(prefer as usize).map(|m| m.work())
+}
+
+/// Monitor work area under a screen point (game client origin).
+pub fn monitor_work_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL);
+        if mon.is_invalid() {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut info).as_bool() {
+            return Some((
+                info.rcWork.left,
+                info.rcWork.top,
+                info.rcWork.right,
+                info.rcWork.bottom,
+            ));
         }
     }
-    TRUE
+    None
 }
 
 fn title_matches(title: &str) -> bool {

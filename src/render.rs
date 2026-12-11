@@ -466,7 +466,7 @@ pub fn render_overlay(fonts: &mut Fonts, vm: &ViewModel, scale: f32, scroll: i32
         );
         fy += verdict_h;
     }
-    let hint = "Ctrl+Shift+E скан   Ctrl+Shift+A авто   Ctrl+Shift+P цены";
+    let hint = "Ctrl+Shift+E скан   Ctrl+Shift+P цены";
     let hw = fonts.width(Weight::Regular, 11.5 * s, hint);
     fonts.draw(
         &mut pixmap,

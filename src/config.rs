@@ -10,9 +10,15 @@ pub struct Config {
     pub region: String,
     pub client_id: String,
     pub client_secret: String,
+    /// Kept for old config.json only — scanning is manual (Ctrl+Shift+E).
+    #[serde(default)]
     pub auto_scan: bool,
     pub auto_lines: bool,
     pub top_is_yours: bool,
+    /// Preferred display for capture/overlay: `-1` = auto (follow game window),
+    /// `0` = first monitor, `1` = second, …
+    #[serde(default = "default_monitor")]
+    pub monitor: i32,
     /// Seller commission on a successful auction sale, in percent. The game takes 5.
     #[serde(default = "default_auction_fee")]
     pub auction_fee: f64,
@@ -37,6 +43,7 @@ impl Default for Config {
             auto_scan: false,
             auto_lines: true,
             top_is_yours: true,
+            monitor: -1,
             auction_fee: 5.0,
             own_fee: 0.0,
             band_frac: 0.38,
@@ -48,6 +55,10 @@ impl Default for Config {
             user_placed: false,
         }
     }
+}
+
+fn default_monitor() -> i32 {
+    -1
 }
 
 impl Config {
@@ -82,6 +93,28 @@ impl Config {
             _ => "ru",
         }
         .into();
+    }
+
+    /// Cycle `-1 (авто) → 0 → 1 → … → last → авто`.
+    pub fn cycle_monitor(&mut self, count: usize) {
+        let n = count.max(1) as i32;
+        if self.monitor < 0 {
+            self.monitor = 0;
+        } else if self.monitor + 1 >= n {
+            self.monitor = -1;
+        } else {
+            self.monitor += 1;
+        }
+    }
+
+    pub fn monitor_label(&self, count: usize) -> String {
+        if self.monitor < 0 {
+            "Монитор: авто".into()
+        } else {
+            let n = count.max(1);
+            let idx = (self.monitor as usize).min(n - 1) + 1;
+            format!("Монитор {idx}/{n}")
+        }
     }
 
     pub fn api_ready(&self) -> bool {
@@ -119,6 +152,19 @@ mod tests {
         assert_eq!(cfg.region_key(), "eu");
         cfg.region = "nope".into();
         assert_eq!(cfg.region_key(), "ru");
+    }
+
+    #[test]
+    fn monitor_cycles_auto_then_indices() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.monitor, -1);
+        cfg.cycle_monitor(2);
+        assert_eq!(cfg.monitor, 0);
+        cfg.cycle_monitor(2);
+        assert_eq!(cfg.monitor, 1);
+        cfg.cycle_monitor(2);
+        assert_eq!(cfg.monitor, -1);
+        assert!(cfg.monitor_label(2).contains("авто"));
     }
 
     #[test]

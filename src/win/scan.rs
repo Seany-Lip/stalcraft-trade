@@ -26,17 +26,16 @@ pub fn spawn(tx: Sender<Ev>, shared: Arc<Shared>, icon_tx: Sender<(String, Strin
                 let forced = shared.scan.swap(false, std::sync::atomic::Ordering::SeqCst);
                 let calib = shared.calib.swap(false, std::sync::atomic::Ordering::SeqCst);
                 let quiet = shared.quiet.load(std::sync::atomic::Ordering::SeqCst);
-                let auto = shared.cfg.lock().map(|c| c.auto_scan).unwrap_or(true);
-                // Quiet (Ctrl+N): no monitor grabs unless the user forces a scan/calib.
+                // Only Ctrl+Shift+E / calib grab the game. Auto-scan is gone.
                 if quiet && !forced && !calib {
                     // status is set once by the hotkey handler; do not spam.
-                } else if !forced && !calib && !auto {
-                    // Manual mode: still finish price lookups queued by the last scan.
+                } else if !forced && !calib {
+                    // Still finish price lookups queued by the last scan.
                     if !mem.later.is_empty() {
                         let cfg = shared.cfg.lock().map(|c| c.clone()).unwrap_or_default();
                         pump_prices(&tx, &mut mem, &cfg);
                     }
-                } else if forced || calib || auto {
+                } else if forced || calib {
                     if let Err(err) = pass(&tx, &shared, &icon_tx, forced, calib, &mut mem) {
                         let status = if capture::game_minimized() {
                             "игра свёрнута — открой обмен или скрин с обменом".into()
@@ -94,7 +93,8 @@ impl Memory {
 }
 
 fn pass(tx: &Sender<Ev>, shared: &Shared, icon_tx: &Sender<(String, String)>, forced: bool, calib: bool, state: &mut Memory) -> Result<(), String> {
-    let mut frame = capture::grab_game()?;
+    let prefer = shared.cfg.lock().map(|c| c.monitor).unwrap_or(-1);
+    let mut frame = capture::grab_game(prefer)?;
     if state.region != region_of(shared) {
         state.region = region_of(shared);
         state.auction.clear();
@@ -110,7 +110,7 @@ fn pass(tx: &Sender<Ev>, shared: &Shared, icon_tx: &Sender<(String, String)>, fo
     // look at the other candidate windows, but not on every 220 ms tick.
     if found.is_none() && (forced || calib || state.alt_at.elapsed() > Duration::from_millis(2500)) {
         state.alt_at = Instant::now();
-        for alt in capture::grab_alts(frame.hwnd) {
+        for alt in capture::grab_alts(frame.hwnd, prefer) {
             let p = locate(RgbImage { w: alt.w, h: alt.h, data: &alt.rgb });
             if p.is_some() {
                 frame = alt;

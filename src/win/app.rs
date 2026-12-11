@@ -360,7 +360,7 @@ impl App {
         if self.tick % 3 != 0 {
             return;
         }
-        let game = capture::find_game();
+        let game = capture::find_game(self.cfg.monitor);
         raise_over_game(self.hwnd, game);
         if self.book_open {
             raise_over_game(self.book, game);
@@ -543,6 +543,12 @@ impl App {
     }
 
     fn game_monitor_work(&self) -> (i32, i32, i32, i32) {
+        if let Some(work) = capture::preferred_monitor_work(self.cfg.monitor) {
+            return work;
+        }
+        if let Some(work) = capture::monitor_work_at(self.game_origin.0 + 32, self.game_origin.1 + 32) {
+            return work;
+        }
         unsafe {
             let pt = POINT {
                 x: self.game_origin.0 + 32,
@@ -560,6 +566,10 @@ impl App {
         let w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
         let h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
         (0, 0, w, h)
+    }
+
+    fn monitor_label(&self) -> String {
+        self.cfg.monitor_label(capture::list_monitors().len().max(1))
     }
 
     fn work_height(&self) -> f32 {
@@ -600,17 +610,6 @@ impl App {
             3 => self.toggle_quiet(), // H: hide overlay + sleep scan / cut load
             4 => self.begin_calib(),
             5 => self.quit(),
-            7 => {
-                self.cfg.auto_scan = !self.cfg.auto_scan;
-                self.persist();
-                self.status = if self.cfg.auto_scan {
-                    "авто-скан включён (Ctrl+Shift+A)".into()
-                } else {
-                    "авто-скан выключен — скан по Ctrl+Shift+E".into()
-                };
-                self.shared.poke();
-                self.dirty = true;
-            }
             _ => {}
         }
     }
@@ -674,14 +673,24 @@ impl App {
         self.book_open = true;
         self.book_dirty = true;
         self.caret = true;
-        let view = book_ui::render_book(&mut self.fonts, &mut self.ui, &self.cfg, self.catalog.as_deref(), self.book_scale, true);
+        let mon_label = self.monitor_label();
+        let view = book_ui::render_book(
+            &mut self.fonts,
+            &mut self.ui,
+            &self.cfg,
+            self.catalog.as_deref(),
+            self.book_scale,
+            true,
+            &mon_label,
+        );
         let w = view.width as i32;
         let h = view.height as i32;
         self.book_view = Some(view);
-        let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        let (ml, mt, mr, mb) = self.game_monitor_work();
+        let x = ml + ((mr - ml) - w).max(0) / 2;
+        let y = mt + ((mb - mt) - h).max(0) / 2;
         unsafe {
-            let _ = SetWindowPos(self.book, Some(HWND_TOPMOST), (sw - w) / 2, (sh - h) / 2, w, h, SWP_SHOWWINDOW);
+            let _ = SetWindowPos(self.book, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             let _ = ShowWindow(self.book, SW_SHOW);
             let _ = SetForegroundWindow(self.book);
             let _ = SetFocus(Some(self.book));
@@ -729,6 +738,14 @@ impl App {
                 self.shared.poke();
             }
             BookCmd::Calib => self.begin_calib(),
+            BookCmd::CycleMonitor => {
+                let n = capture::list_monitors().len().max(1);
+                self.cfg.cycle_monitor(n);
+                self.ui.status = self.monitor_label();
+                self.persist();
+                self.dirty = true;
+                self.book_dirty = true;
+            }
         }
     }
 
@@ -963,7 +980,16 @@ impl App {
     }
 
     fn paint_book(&mut self) {
-        let view = book_ui::render_book(&mut self.fonts, &mut self.ui, &self.cfg, self.catalog.as_deref(), self.book_scale, self.caret);
+        let label = self.monitor_label();
+        let view = book_ui::render_book(
+            &mut self.fonts,
+            &mut self.ui,
+            &self.cfg,
+            self.catalog.as_deref(),
+            self.book_scale,
+            self.caret,
+            &label,
+        );
         unsafe {
             gdi::paint_pixmap(self.book, view.pixmap.data(), view.pixmap.width(), view.pixmap.height());
         }
@@ -1285,11 +1311,11 @@ fn register_hotkeys(hwnd: HWND) {
     unsafe {
         let _ = RegisterHotKey(Some(hwnd), 1, mods, 0x45); // E scan
         let _ = RegisterHotKey(Some(hwnd), 2, mods, 0x50); // P prices
-        // H: hide + quiet (no capture / low load). N removed on purpose.
+        // H: hide + quiet (no capture / low load).
         let _ = RegisterHotKey(Some(hwnd), 3, mods, 0x48);
         let _ = RegisterHotKey(Some(hwnd), 4, mods, 0x43); // C calib
         let _ = RegisterHotKey(Some(hwnd), 5, mods, 0x51); // Q quit
-        let _ = RegisterHotKey(Some(hwnd), 7, mods, 0x41); // A auto-scan on/off
+        // Ctrl+Shift+A auto-scan removed — scan is Ctrl+Shift+E only.
     }
 }
 

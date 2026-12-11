@@ -23,7 +23,7 @@ pub enum WidgetId {
     ClearPrice,
     Bind,
     Region,
-    AutoScan,
+    Monitor,
     AutoLines,
     TopIsYours,
     ShowSecret,
@@ -111,6 +111,7 @@ pub enum BookCmd {
     Sync,
     Calib,
     Close,
+    CycleMonitor,
 }
 
 pub enum BookKey {
@@ -137,6 +138,7 @@ pub fn render_book(
     catalog: Option<&Catalog>,
     scale: f32,
     caret: bool,
+    monitor_label: &str,
 ) -> BookView {
     let s = scale.max(1.0);
     let w = 640.0 * s;
@@ -322,10 +324,10 @@ pub fn render_book(
     button(fonts, &mut pixmap, ui, pad + 316.0 * s, y, 120.0 * s, 32.0 * s, s, &format!("Регион {}", cfg.region_key().to_ascii_uppercase()), WidgetId::Region, false);
     y += 42.0 * s;
 
-    toggle(fonts, &mut pixmap, ui, pad, y, s, "Автоскан", cfg.auto_scan, WidgetId::AutoScan);
-    toggle(fonts, &mut pixmap, ui, pad + 150.0 * s, y, s, "Автостроки", cfg.auto_lines, WidgetId::AutoLines);
-    toggle(fonts, &mut pixmap, ui, pad + 310.0 * s, y, s, "Верх — это я", cfg.top_is_yours, WidgetId::TopIsYours);
-    y += 36.0 * s;
+    button(fonts, &mut pixmap, ui, pad, y, 200.0 * s, 32.0 * s, s, monitor_label, WidgetId::Monitor, false);
+    toggle(fonts, &mut pixmap, ui, pad + 210.0 * s, y, s, "Автостроки", cfg.auto_lines, WidgetId::AutoLines);
+    toggle(fonts, &mut pixmap, ui, pad + 370.0 * s, y, s, "Верх — это я", cfg.top_is_yours, WidgetId::TopIsYours);
+    y += 40.0 * s;
     button(fonts, &mut pixmap, ui, pad, y, 200.0 * s, 34.0 * s, s, "Обновить базу", WidgetId::Sync, true);
     button(fonts, &mut pixmap, ui, pad + 210.0 * s, y, 220.0 * s, 34.0 * s, s, "Обвести списки", WidgetId::Calib, false);
     y += 42.0 * s;
@@ -336,7 +338,7 @@ pub fn render_book(
         paint::MUTED,
         pad,
         y + 12.0 * s,
-        "Ctrl+Shift+H скрыть/тишина   Ctrl+Shift+Q выход",
+        "Скан только Ctrl+Shift+E · H скрыть · Q выход",
     );
 
     BookView { pixmap, width: w, height: h }
@@ -389,10 +391,7 @@ pub fn on_click(ui: &mut BookUi, x: f32, y: f32, cfg: &mut Config, catalog: Opti
             ui.status = format!("Регион {}", cfg.region_key().to_ascii_uppercase());
             BookCmd::Save
         }
-        WidgetId::AutoScan => {
-            cfg.auto_scan = !cfg.auto_scan;
-            BookCmd::Save
-        }
+        WidgetId::Monitor => BookCmd::CycleMonitor,
         WidgetId::AutoLines => {
             cfg.auto_lines = !cfg.auto_lines;
             BookCmd::Save
