@@ -4,6 +4,7 @@ mod capture;
 mod gdi;
 mod http;
 mod msg;
+mod nn_ocr;
 mod ocr;
 mod scan;
 mod sync;

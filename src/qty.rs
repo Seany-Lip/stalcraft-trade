@@ -32,7 +32,13 @@ const BANK: &[(char, [u8; CELLS])] = &[
     ('3', [49, 233, 229, 229, 230, 55, 185, 91, 0, 0, 0, 219, 144, 0, 0, 0, 0, 219, 0, 0, 37, 87, 98, 151, 0, 0, 46, 109, 123, 134, 48, 0, 0, 0, 0, 219, 177, 0, 0, 0, 0, 219, 201, 16, 0, 0, 26, 224, 31, 113, 203, 222, 183, 46]),
     ('4', [0, 0, 0, 32, 181, 195, 0, 0, 22, 138, 64, 115, 0, 18, 125, 88, 1, 143, 6, 90, 143, 23, 15, 147, 26, 158, 58, 0, 29, 150, 147, 77, 19, 45, 50, 151, 157, 22, 55, 66, 62, 205, 26, 6, 13, 12, 12, 151, 0, 0, 0, 0, 24, 154]),
     ('4', [0, 0, 0, 15, 179, 253, 0, 0, 16, 155, 131, 231, 0, 8, 103, 166, 39, 219, 1, 47, 155, 66, 0, 219, 19, 134, 78, 0, 0, 219, 109, 169, 27, 67, 77, 229, 141, 95, 57, 96, 101, 233, 27, 14, 13, 18, 18, 221, 0, 0, 0, 0, 0, 207]),
-    
+    // Open-top «4» from ultrawide gift rows (482).
+    ('4', [0, 0, 0, 132, 238, 34, 0, 0, 29, 182, 137, 9, 0, 0, 193, 61, 123, 17, 0, 77, 153, 0, 174, 18, 26, 205, 4, 0, 175, 18, 153, 100, 0, 0, 175, 18, 177, 250, 255, 255, 255, 250, 0, 0, 0, 0, 118, 6, 0, 0, 0, 0, 176, 19]),
+    ('4', [0, 0, 0, 71, 165, 16, 0, 0, 26, 197, 148, 8, 0, 0, 153, 92, 115, 13, 0, 51, 158, 0, 158, 13, 15, 219, 28, 0, 164, 13, 111, 102, 0, 0, 165, 13, 172, 207, 229, 240, 240, 206, 0, 0, 0, 0, 103, 1, 0, 0, 0, 0, 166, 14]),
+    // Gift-list «1» (11 / 21 / 215) — stem + top flag, no crossbar.
+    ('1', [0, 3, 34, 91, 132, 67, 1, 70, 131, 147, 106, 24, 88, 119, 67, 18, 3, 0, 43, 22, 7, 37, 75, 0, 0, 0, 0, 54, 107, 0, 0, 0, 0, 54, 107, 0, 0, 0, 0, 54, 107, 0, 0, 0, 0, 54, 107, 0, 0, 0, 0, 43, 86, 0]),
+    ('1', [0, 11, 21, 112, 125, 139, 38, 93, 147, 124, 156, 188, 149, 121, 92, 0, 83, 165, 51, 25, 0, 0, 94, 188, 0, 0, 0, 0, 98, 196, 0, 0, 0, 0, 98, 197, 0, 0, 0, 0, 98, 197, 0, 0, 0, 0, 98, 197, 0, 0, 0, 0, 76, 151]),
+    ('1', [0, 12, 73, 159, 206, 110, 20, 120, 162, 177, 155, 49, 145, 144, 66, 53, 95, 36, 60, 23, 5, 71, 150, 43, 0, 0, 0, 79, 166, 43, 0, 0, 0, 79, 166, 42, 0, 0, 0, 79, 165, 40, 0, 0, 0, 79, 165, 40, 0, 0, 0, 52, 106, 7]),
     ('5', [31, 173, 209, 207, 210, 143, 87, 115, 1, 0, 15, 131, 117, 55, 1, 2, 9, 75, 138, 111, 89, 91, 92, 42, 152, 145, 110, 105, 124, 130, 32, 6, 1, 0, 12, 147, 122, 15, 0, 0, 6, 136, 105, 100, 0, 1, 28, 191, 13, 74, 177, 211, 175, 44]),
     // Real gift-list «5» harvested from Discord ultrawide gift trades.
     ('5', [100, 144, 130, 130, 130, 64, 109, 37, 0, 0, 0, 0, 92, 2, 30, 44, 16, 0, 124, 99, 69, 40, 119, 46, 43, 12, 7, 2, 31, 51, 7, 0, 0, 0, 33, 72, 71, 8, 0, 0, 37, 64, 108, 46, 6, 16, 107, 56, 26, 38, 90, 123, 72, 10]),
@@ -174,6 +180,11 @@ pub fn read_plate(plate: &crate::geom::Plate) -> Option<u32> {
 /// Quantity plus the image x where its «x» mark starts, so the caller can crop
 /// the name exactly.
 pub fn read_mark(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32)> {
+    read_mark_scored(img, rect).map(|(q, x, _)| (q, x))
+}
+
+/// Like [`read_mark`], plus the «x» template score (weak marks should not crop names).
+pub fn read_mark_scored(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32, f32)> {
     // Gray «x N» often sits flush with the right edge of the ink box.
     let padded = Rect {
         x: (rect.x - 1).max(0),
@@ -197,10 +208,13 @@ pub fn read_mark(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32)> {
         text.push(ch);
     }
     let qty: u32 = text.parse().ok()?;
-    if best_of(&mark.cells, 'x') < 0.30 {
+    let x_score = best_of(&mark.cells, 'x');
+    if x_score < 0.30 {
         return None;
     }
-    (1..=1_000_000).contains(&qty).then_some((qty, origin + mark.x0))
+    (1..=1_000_000)
+        .contains(&qty)
+        .then_some((qty, origin + mark.x0, x_score))
 }
 
 fn tail(glyphs: &[Glyph]) -> Option<(&Glyph, &[Glyph])> {
@@ -403,27 +417,56 @@ fn classify(g: &[f32; CELLS], digits_only: bool) -> (f32, char) {
         let left = (3..6).map(|r| g[r * GW]).sum::<f32>() / 3.0 / peak;
         best.1 = if left < 0.2 { '3' } else { '8' };
     }
-    // Open-top «4» nearly ties «1» on TV fonts (0.284 vs 0.287); crossbar → 4.
-    if best.1 == '1' {
-        let peak = g.iter().cloned().fold(1e-6, f32::max);
-        let four = best_of(g, '4');
-        let one = best.0;
-        let cross = (0..GW).map(|c| g[6 * GW + c]).sum::<f32>() / GW as f32 / peak;
-        // Stem often sits in the last two columns after resample padding.
-        let right = (0..GH)
-            .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
-            .sum::<f32>()
-            / GH as f32
-            / peak;
-        if one < 0.40 && four + 0.02 >= one && cross > 0.40 && right > 0.18 {
-            // Boost past the plate threshold — shape evidence is the crossbar, not NCC.
-            best = (four.max(0.40), '4');
-        }
+    // Open-top «4» nearly ties «1» on TV fonts; crossbar / right stem → 4.
+    if matches!(best.1, '1' | '4') {
+        best = disambiguate_one_four(g, best);
     }
     // Gift qtys on Discord/TV: lone «5» and trailing «5» (215) collapse into «6»
     // because the bank has one weak synthesized 5 vs many real 6s.
     if matches!(best.1, '5' | '6') {
         best = disambiguate_five_six(g, best);
+    }
+    best
+}
+
+/// Open-top «4» vs thin «1»: crossbar + right stem beat a bare vertical.
+fn disambiguate_one_four(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
+    let peak = g.iter().cloned().fold(1e-6, f32::max);
+    let four = best_of(g, '4');
+    let one = best_of(g, '1');
+    // Mid/lower crossbar rows (open-top 4 has a bar; 1 does not).
+    let cross = (0..GW)
+        .map(|c| g[5 * GW + c].max(g[6 * GW + c]))
+        .sum::<f32>()
+        / GW as f32
+        / peak;
+    let cross_mid = (1..GW - 1).map(|c| g[5 * GW + c]).sum::<f32>() / (GW - 2) as f32 / peak;
+    // Stem often sits in the last two columns after resample padding.
+    let right = (0..GH)
+        .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
+        .sum::<f32>()
+        / GH as f32
+        / peak;
+    let left = (0..GH).map(|r| g[r * GW]).sum::<f32>() / GH as f32 / peak;
+    // Top of «1» often has a serif blob; open-top 4 is empty on the left of row 0–1.
+    let top_left = g[0].max(g[GW]) / peak;
+
+    if best.1 == '1' {
+        if four + 0.015 >= one && cross > 0.34 && right > 0.16 {
+            return (four.max(0.40), '4');
+        }
+        if one < 0.42 && four + 0.01 >= one && cross_mid > 0.28 && right > left + 0.05 {
+            return (four.max(0.40), '4');
+        }
+        if one < 0.38 && cross > 0.45 && right > 0.20 {
+            return (four.max(0.40), '4');
+        }
+    }
+    if best.1 == '4' {
+        // Tall thin stem, empty crossbar, left serif → real «1».
+        if one + 0.02 >= four && cross < 0.28 && right > 0.35 && top_left > 0.35 && left < 0.22 {
+            return (one.max(0.40), '1');
+        }
     }
     best
 }

@@ -431,10 +431,22 @@ fn crop_ink_at(plate: &Plate, dark_lt: u8) -> Option<Plate> {
     })
 }
 
+/// Soft plate for neural OCR: wider pad, percentile stretch, no hard binary crop.
+/// Keeps gray strokes that `crop_ink` would discard.
+pub fn ocr_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
+    let rect = clamp_rect(img, rect.inflate(6));
+    // Soft stretch + invert to black-on-white; no crop_ink (margin already wide).
+    stretch_plate_inner(img, rect, target_h, true)
+}
+
 /// Grayscale + percentile stretch + upscale. Rescue path when hard binary ink
 /// plates come back blank from WinOCR (dim gift names / TV captures).
 pub fn stretch_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
     let rect = clamp_rect(img, rect.inflate(3));
+    stretch_plate_inner(img, rect, target_h, true)
+}
+
+fn stretch_plate_inner(img: RgbImage<'_>, rect: Rect, target_h: u32, invert: bool) -> Plate {
     if rect.w < 2 || rect.h < 2 {
         return Plate {
             width: 8,
@@ -465,8 +477,8 @@ pub fn stretch_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
     let mut rgba = vec![255u8; (tw * th * 4) as usize];
     for i in 0..gray.len() {
         let v = ((gray[i].saturating_sub(lo) as f32 / span) * 255.0).round().clamp(0.0, 255.0) as u8;
-        // Invert so dark panel text becomes black-on-white for WinOCR.
-        let ink = 255u8.saturating_sub(v);
+        // Invert → black ink on white (WinOCR / glyph plates). Neural path keeps stretch as-is.
+        let ink = if invert { 255u8.saturating_sub(v) } else { v };
         let o = i * 4;
         rgba[o] = ink;
         rgba[o + 1] = ink;

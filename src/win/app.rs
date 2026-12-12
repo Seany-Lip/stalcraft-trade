@@ -440,7 +440,7 @@ impl App {
             Ev::Shot { rgb, w, h, panel } => self.open_calib(rgb, w, h, panel),
             Ev::OcrMissing => {
                 self.ocr_missing = true;
-                self.status = "Нет русского распознавания текста".into();
+                self.status = "Нет модели OCR (models/ + runtime/onnxruntime.dll)".into();
                 self.dirty = true;
             }
         }
@@ -477,7 +477,7 @@ impl App {
 
     fn banner(&self) -> Option<String> {
         if self.ocr_missing {
-            return Some("Нет русского OCR: Параметры → Время и язык → Русский → Распознавание текста".into());
+            return Some("Нет модели OCR: рядом с exe нужны папки models/ и runtime/onnxruntime.dll".into());
         }
         if self.catalog.as_ref().map(|c| c.partial).unwrap_or(false) {
             return Some("База предметов ещё неполная, докачивается".into());

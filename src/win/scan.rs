@@ -11,13 +11,14 @@ use stalcraft_trade::trade;
 use super::auction::Auction;
 use super::capture;
 use super::msg::{Ev, Shared};
-use super::ocr::{self, OcrError};
+use super::nn_ocr::{self, NnOcrError};
+use super::ocr;
 
 pub fn spawn(tx: Sender<Ev>, shared: Arc<Shared>, icon_tx: Sender<(String, String)>) {
     std::thread::Builder::new()
         .name("scan".into())
         .spawn(move || {
-            ocr::init();
+            nn_ocr::init();
             let mut mem = Memory::new();
             loop {
                 if shared.quit.load(std::sync::atomic::Ordering::SeqCst) {
@@ -524,7 +525,7 @@ fn read_lines_tagged(
             let txc = tx.clone();
             let (rects, texts, next, done) = (&rects, &texts, &next, &done);
             scope.spawn(move || {
-                ocr::init();
+                nn_ocr::init();
                 loop {
                     let idx = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     if idx >= n {
@@ -642,13 +643,13 @@ fn read_plate_with(
     rect: Rect,
     catalog: Option<&stalcraft_trade::catalog::Catalog>,
 ) -> String {
-    // Digits come from glyph templates (+ contrast plate). WinOCR invents «харз» / «ЗВО».
-    let mark = stalcraft_trade::qty::read_mark(img, rect);
+    // Digits: glyph templates are primary. Neural OCR is for names.
+    let mark = stalcraft_trade::qty::read_mark_scored(img, rect);
     let fused_qty = stalcraft_trade::qty::read(img, rect);
-    let mut qty = fused_qty.or_else(|| mark.map(|(q, _)| q));
-    // The name ends right before the «x» mark.
+    let mut qty = fused_qty.or_else(|| mark.map(|(q, _, _)| q));
+    // Weak «x» must not crop the name — OCR the full row instead.
     let name_rect = match mark {
-        Some((_, mark_x)) if mark_x - rect.x >= 16 => Rect {
+        Some((_, mark_x, x_score)) if x_score >= 0.45 && mark_x - rect.x >= 16 => Rect {
             w: mark_x - rect.x - 2,
             ..rect
         },
@@ -667,65 +668,36 @@ fn read_plate_with(
                     if let Some(q) = qty {
                         return format!("{name} x {q}");
                     }
-                    // Glyph qty missed (common on TV for «482») — keep going for OCR digits.
+                    // Glyph qty missed — keep going; neural may recover digits as soft backup.
                 }
             }
         }
     }
     let mut cands: Vec<String> = Vec::new();
-    // Name crop + full line at several heights; catalog score picks the winner.
+    // Soft neural plates: full row first, then name crop, 2–3 heights.
     let mut tries = vec![
-        (name_rect, 96u32, true),
-        (name_rect, 136u32, true),
-        (rect, 110u32, true),
-        (rect, 136u32, true),
-        (name_rect, 120u32, false),
-        (name_rect, 168u32, true),
-        (rect, 168u32, false),
+        (rect, 64u32),
+        (rect, 96u32),
+        (name_rect, 64u32),
     ];
-    if rect.w < 120 {
-        tries.push((rect, 180u32, false));
-        tries.push((rect, 220u32, true));
-        tries.push((name_rect, 200u32, true));
+    if name_rect != rect {
+        tries.push((name_rect, 96u32));
     }
-    for (src, target_h, binary) in tries {
+    if rect.w < 120 {
+        tries.push((rect, 128u32));
+    }
+    for (src, target_h) in tries {
         if src.w < 24 {
             continue;
         }
-        let plate = geom::crop_ink(&geom::scaled_plate(img, src, target_h, binary))
-            .unwrap_or_else(|| geom::scaled_plate(img, src, target_h, binary));
+        let plate = geom::ocr_plate(img, src, target_h);
         match recognize_plate(&plate) {
             PlateRead::Missing => return String::new(),
             PlateRead::Text(text) if !text.trim().is_empty() => {
-                note(&format!("ru{target_h}{} {:?}", if binary { "b" } else { "c" }, text.trim()));
-                cands.push(text)
+                note(&format!("nn{target_h} {:?}", text.trim()));
+                cands.push(text);
             }
-            PlateRead::Text(_) => note(&format!("ru{target_h} empty {}x{}", plate.width, plate.height)),
-        }
-    }
-    // Rescue: hard binary ink sometimes paints a blank plate on dim gift rows.
-    // Stretch + invert keeps the faint stroke so WinOCR can still read a name.
-    if cands.is_empty() {
-        note("stretch-rescue");
-        for (src, target_h) in [
-            (name_rect, 140u32),
-            (name_rect, 200u32),
-            (rect, 160u32),
-            (rect, 220u32),
-        ] {
-            if src.w < 24 {
-                continue;
-            }
-            let plate = geom::crop_ink(&geom::stretch_plate(img, src, target_h))
-                .unwrap_or_else(|| geom::stretch_plate(img, src, target_h));
-            match recognize_plate(&plate) {
-                PlateRead::Missing => return String::new(),
-                PlateRead::Text(text) if !text.trim().is_empty() => {
-                    note(&format!("ru{target_h}s {:?}", text.trim()));
-                    cands.push(text);
-                }
-                PlateRead::Text(_) => note(&format!("ru{target_h}s empty {}x{}", plate.width, plate.height)),
-            }
+            PlateRead::Text(_) => note(&format!("nn{target_h} empty {}x{}", plate.width, plate.height)),
         }
     }
     if cands.is_empty() {
@@ -740,9 +712,7 @@ fn read_plate_with(
         .max_by_key(|t| name_richness(t, catalog))
         .cloned()
         .unwrap_or_default();
-    // Russian first. Only when the catalog does not recognise the line and it
-    // could hold Latin (short names, codes, letters already mixed in), retry
-    // with the English engine and splice words.
+    // Optional WinOCR English splice for Latin codes when the catalog misses.
     if let Some(cat) = catalog {
         let latin_like = best.chars().any(|c| c.is_ascii_alphanumeric())
             || best.split_whitespace().count() <= 2
@@ -789,16 +759,12 @@ fn read_plate_with(
             }
         }
     }
-    // Prefer OCR digit run when WinOCR wrote lookalikes («ЗВО» → 380) that beat glyphs.
-    if let Some(ocr_q) = cands.iter().filter_map(|c| trailing_qty_digits(c)).max() {
-        qty = match qty {
-            Some(g) if g != ocr_q && (g.to_string().len() == ocr_q.to_string().len()) => {
-                note(&format!("ocr-qty {g}->{ocr_q}"));
-                Some(ocr_q)
-            }
-            None => Some(ocr_q),
-            other => other,
-        };
+    // Neural digits only fill gaps — never override same-length glyph qty.
+    if qty.is_none() {
+        if let Some(ocr_q) = cands.iter().filter_map(|c| trailing_qty_digits(c)).max() {
+            note(&format!("nn-qty {ocr_q}"));
+            qty = Some(ocr_q);
+        }
     }
     if parse::looks_like_junk(&best) {
         note(&format!("junk {best:?}"));
@@ -1158,18 +1124,15 @@ enum PlateRead {
 }
 
 fn recognize_plate(plate: &geom::Plate) -> PlateRead {
-    let png = match encode_png(&pad_plate(plate)) {
-        Some(p) => p,
-        None => return PlateRead::Text(String::new()),
-    };
-    match ocr::recognize(&png) {
+    match nn_ocr::recognize_plate(plate) {
         Ok(text) => PlateRead::Text(text),
-        Err(OcrError::MissingLanguage) => {
+        Err(NnOcrError::MissingModel(e)) => {
+            note(&format!("nn missing {e}"));
             mark_missing();
             PlateRead::Missing
         }
-        Err(OcrError::Failed(e)) => {
-            note(&format!("ocr failed {e}"));
+        Err(NnOcrError::Failed(e)) => {
+            note(&format!("nn failed {e}"));
             PlateRead::Text(String::new())
         }
     }

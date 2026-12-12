@@ -1,6 +1,6 @@
 [package]
 name = "stalcraft-trade"
-version = "0.1.5"
+version = "2.0.0"
 edition = "2021"
 description = "Оверлей оценки обмена STALCRAFT"
 publish = false
@@ -30,6 +30,13 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # and its suites are not in Windows). rustls speaks that handshake.
 # Exact pin: 2.10+ can switch the TLS backend to something that needs cmake.
 ureq = { version = "=2.12.1", default-features = false, features = ["tls", "gzip"] }
+# Cyrillic PP-OCR via ONNX Runtime DLL shipped next to the exe (load-dynamic).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = [
+    "std",
+    "ndarray",
+    "load-dynamic",
+    "api-22",
+] }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
