@@ -652,30 +652,13 @@ fn read_plate_with(
     let mut qty = fused_qty.or_else(|| mark.map(|(q, _, _)| q));
     // Weak «x» must not crop the name — OCR the full row instead.
     let name_rect = match mark {
+        // Leave a few px before «x» so the last letter isn't clipped for NN.
         Some((_, mark_x, x_score)) if x_score >= 0.45 && mark_x - rect.x >= 16 => Rect {
-            w: mark_x - rect.x - 2,
+            w: (mark_x - rect.x - 4).max(16),
             ..rect
         },
         _ => rect,
     };
-    // Names already read (and verified against the catalog) are recognised by
-    // their pixels; then only the glyph quantity is left to read.
-    let fp_plate = geom::crop_ink(&geom::scaled_plate(img, name_rect, 96, true));
-    let fp = fp_plate.as_ref().and_then(name_fingerprint);
-    if let (Some(fp), Some(_)) = (&fp, catalog) {
-        if let Some(hit) = cache_lookup(fp) {
-            note(&format!("cache {hit:?}"));
-            match hit {
-                None => return String::new(),
-                Some(name) => {
-                    if let Some(q) = qty {
-                        return format!("{name} x {q}");
-                    }
-                    // Glyph qty missed — keep going; neural may recover digits as soft backup.
-                }
-            }
-        }
-    }
     let mut cands: Vec<(String, f32)> = Vec::new();
     // Prefer name crop (no «x N») so neural cannot invent 5↔6 / 1↔4 digits.
     // Soft multi-scale first; hard binary contrast only as rescue.
@@ -860,106 +843,7 @@ fn read_plate_with(
             String::new()
         };
     }
-    let line = finalize_line(&best, qty);
-    if let (Some(fp), Some(cat)) = (fp, catalog) {
-        let parsed = parse::parse_line(&best);
-        if parsed.skip == Some("служебная строка") {
-            cache_store(fp, None);
-        } else if parsed.skip.is_none() && catalog_hit(&best, cat) {
-            cache_store(fp, Some(name_with_rank(&best)));
-        }
-    }
-    line
-}
-
-fn name_with_rank(raw: &str) -> String {
-    finalize_line(raw, None)
-        .split(" x ")
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string()
-}
-
-const FP_W: usize = 120;
-const FP_H: usize = 12;
-
-struct NameFp {
-    aspect: u32,
-    bits: Vec<u8>,
-}
-
-struct CacheEntry {
-    fp: NameFp,
-    /// None = known non-item line (header / weight).
-    name: Option<String>,
-}
-
-static NAME_CACHE: std::sync::Mutex<Vec<CacheEntry>> = std::sync::Mutex::new(Vec::new());
-
-/// Coarse ink map of the ink-trimmed binary name plate. Stable against the
-/// moving background because only black glyph pixels count.
-fn name_fingerprint(plate: &geom::Plate) -> Option<NameFp> {
-    let w = plate.width as usize;
-    let h = plate.height as usize;
-    if w < 16 || h < 8 {
-        return None;
-    }
-    let mut bits = vec![0u8; FP_W * FP_H];
-    for gy in 0..FP_H {
-        let y0 = gy * h / FP_H;
-        let y1 = ((gy + 1) * h / FP_H).max(y0 + 1).min(h);
-        for gx in 0..FP_W {
-            let x0 = gx * w / FP_W;
-            let x1 = ((gx + 1) * w / FP_W).max(x0 + 1).min(w);
-            let mut ink = 0usize;
-            let mut n = 0usize;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    n += 1;
-                    if plate.rgba[(y * w + x) * 4] < 100 {
-                        ink += 1;
-                    }
-                }
-            }
-            if n > 0 && ink * 100 >= n * 35 {
-                bits[gy * FP_W + gx] = 1;
-            }
-        }
-    }
-    let on: usize = bits.iter().map(|b| *b as usize).sum();
-    if on < 12 {
-        return None;
-    }
-    Some(NameFp { aspect: (w * 100 / h) as u32, bits })
-}
-
-/// Some(Some(name)) = known item, Some(None) = known chrome, None = unknown.
-fn cache_lookup(fp: &NameFp) -> Option<Option<String>> {
-    let cache = NAME_CACHE.lock().ok()?;
-    let max_diff = FP_W * FP_H * 2 / 100;
-    for e in cache.iter() {
-        let a = e.fp.aspect as i64;
-        let b = fp.aspect as i64;
-        if (a - b).abs() * 100 > a.max(1) * 3 {
-            continue;
-        }
-        let diff = e.fp.bits.iter().zip(&fp.bits).filter(|(x, y)| x != y).count();
-        if diff <= max_diff {
-            return Some(e.name.clone());
-        }
-    }
-    None
-}
-
-fn cache_store(fp: NameFp, name: Option<String>) {
-    let Ok(mut cache) = NAME_CACHE.lock() else {
-        return;
-    };
-    if cache.len() >= 300 {
-        cache.remove(0);
-    }
-    cache.push(CacheEntry { fp, name });
+    finalize_line(&best, qty)
 }
 
 /// Rebuild a clean «Name (Rank) x N» line. Glyph qty always wins over neural digits
@@ -1268,7 +1152,8 @@ fn recognize_plate_scored(plate: &geom::Plate) -> PlateRead {
 /// Thin white margin for binary plates / English WinOCR — keep tiny so PP-OCR
 /// aspect ratio stays sane.
 fn light_pad_plate(plate: &geom::Plate) -> geom::Plate {
-    let m = (plate.height / 8).clamp(4, 12);
+    // Floor 6: PP-OCR still blanked on fat pads, but 4px clipped digit tops.
+    let m = (plate.height / 8).clamp(6, 12);
     pad_plate_m(plate, m)
 }
 

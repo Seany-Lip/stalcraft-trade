@@ -1,6 +1,6 @@
 [package]
 name = "stalcraft-trade"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 description = "Оверлей оценки обмена STALCRAFT"
 publish = false

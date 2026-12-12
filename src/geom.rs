@@ -403,7 +403,8 @@ fn crop_ink_at(plate: &Plate, dark_lt: u8) -> Option<Plate> {
     if x1 < 0 || y1 < 0 {
         return None;
     }
-    let pad = 4;
+    // 6px: tight 4px was clipping top of gray qty digits / Cyrillic breve («й»).
+    let pad = 6;
     let left = (x0 - pad).max(0);
     let top = (y0 - pad).max(0);
     let right = (x1 + pad + 1).min(w);
@@ -434,7 +435,8 @@ fn crop_ink_at(plate: &Plate, dark_lt: u8) -> Option<Plate> {
 /// Soft plate for neural OCR: wider pad, percentile stretch, no hard binary crop.
 /// Keeps gray strokes that `crop_ink` would discard.
 pub fn ocr_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
-    let rect = clamp_rect(img, rect.inflate(6));
+    // 8px: keep digit tops / descenders («д», «р», «й») off the plate edge.
+    let rect = clamp_rect(img, rect.inflate(8));
     // Soft stretch + invert to black-on-white; no crop_ink (margin already wide).
     stretch_plate_inner(img, rect, target_h, true)
 }

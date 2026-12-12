@@ -44,6 +44,8 @@ const BANK: &[(char, [u8; CELLS])] = &[
     ('5', [100, 144, 130, 130, 130, 64, 109, 37, 0, 0, 0, 0, 92, 2, 30, 44, 16, 0, 124, 99, 69, 40, 119, 46, 43, 12, 7, 2, 31, 51, 7, 0, 0, 0, 33, 72, 71, 8, 0, 0, 37, 64, 108, 46, 6, 16, 107, 56, 26, 38, 90, 123, 72, 10]),
     ('5', [43, 170, 206, 203, 179, 42, 136, 75, 0, 0, 45, 51, 161, 0, 0, 0, 17, 8, 187, 26, 71, 73, 44, 6, 212, 73, 89, 92, 118, 38, 208, 33, 0, 0, 74, 38, 191, 0, 0, 0, 54, 47, 173, 0, 0, 0, 74, 45, 140, 113, 69, 94, 189, 62]),
     ('5', [211, 188, 188, 188, 188, 187, 219, 0, 0, 0, 0, 0, 219, 2, 31, 65, 47, 6, 238, 130, 117, 114, 155, 177, 140, 16, 13, 10, 16, 219, 15, 0, 0, 0, 0, 200, 129, 0, 0, 0, 0, 206, 226, 43, 22, 32, 87, 234, 67, 119, 139, 156, 139, 59]),
+    // Bright gift-list «5» (Обычный подарок x 5) from Discord ultrawide trade.
+    ('5', [137, 212, 185, 185, 185, 156, 129, 62, 6, 6, 6, 6, 129, 55, 25, 47, 20, 0, 131, 131, 148, 159, 174, 96, 85, 58, 0, 0, 23, 206, 0, 0, 0, 0, 0, 206, 78, 20, 0, 0, 0, 198, 150, 28, 0, 0, 8, 214, 77, 180, 135, 136, 197, 125]),
     ('6', [36, 220, 229, 229, 230, 238, 104, 139, 0, 0, 0, 146, 171, 4, 2, 4, 1, 96, 206, 80, 100, 98, 101, 84, 222, 135, 121, 112, 123, 214, 207, 28, 0, 0, 0, 191, 184, 0, 0, 0, 0, 183, 124, 146, 0, 0, 40, 220, 23, 123, 191, 230, 202, 49]),
     ('6', [12, 138, 230, 230, 229, 112, 64, 128, 0, 0, 0, 158, 65, 126, 0, 1, 0, 62, 73, 175, 95, 88, 99, 25, 80, 191, 119, 106, 124, 97, 78, 124, 0, 0, 0, 167, 67, 126, 0, 0, 0, 191, 64, 128, 0, 0, 91, 187, 6, 62, 177, 222, 165, 45]),
     ('6', [30, 199, 229, 229, 230, 240, 86, 148, 0, 0, 0, 112, 148, 10, 0, 0, 0, 75, 170, 72, 95, 86, 97, 87, 191, 147, 119, 107, 122, 205, 176, 46, 0, 0, 0, 152, 146, 0, 0, 0, 0, 138, 72, 146, 0, 0, 2, 204, 13, 98, 189, 230, 192, 47]),
@@ -177,6 +179,11 @@ pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
     }
     votes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     let (best_q, best_w) = votes[0];
+    // One narrow crop can hallucinate «x 660» / «x 65» out of «рублей» —
+    // real qtys hit ≥2 widths (weight 3 each) or native↔plate agreement above.
+    if best_w < 6 {
+        return None;
+    }
     if votes.len() == 1 || best_w >= votes.get(1).map(|v| v.1).unwrap_or(0) + 3 {
         return Some(best_q);
     }
@@ -660,6 +667,13 @@ fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         / peak;
     let left_upper = (0..4).map(|r| g[r * GW]).sum::<f32>() / 4.0 / peak;
     let left_full = (0..GH).map(|r| g[r * GW]).sum::<f32>() / GH as f32 / peak;
+    // Upper bowl open (cols 2..4 on rows 1..2) — hallmark of this font's «5»
+    // after Discord/TV mush; real «6» keeps ink there from the left stem curve.
+    let upper_open = (1..3)
+        .map(|r| (2..5).map(|c| g[r * GW + c]).sum::<f32>())
+        .sum::<f32>()
+        / 6.0
+        / peak;
 
     // Prefer «5» when templates agree closely and the top bar is flat/full.
     // Multi-digit «76» is protected upstream (contrast vote / no hard prefer-5).
@@ -667,6 +681,17 @@ fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         return (five.max(0.36), '5');
     }
     if best.1 == '6' && five + 0.05 >= six && top0 > 0.48 && left_upper > left_lower + 0.08 {
+        return (five.max(0.36), '5');
+    }
+    // Flat top + hollow upper bowl, only when «5» is already competitive —
+    // a hard flip here turned real «63»/«76» into «53»/«75».
+    if best.1 == '6'
+        && five + 0.04 >= six
+        && top0 > 0.58
+        && top > 0.70
+        && upper_open < 0.10
+        && left_upper > left_lower + 0.05
+    {
         return (five.max(0.36), '5');
     }
     // Prefer «6» when the left stem runs the full height and 6 wins clearly.
@@ -817,6 +842,75 @@ mod tests {
             assert!(
                 !qtys.iter().any(|q| matches!(q, Some(216))),
                 "huge-215 must not read 215 as 216: {qtys:?}"
+            );
+        }
+        // Discord cache trade screens (Lurg dump): no phantom money qtys, gifts intact.
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t1_063_11_21_5_1_5.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                !qtys.iter().any(|q| matches!(q, Some(660) | Some(65))),
+                "t1 phantom money qty: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(11)))
+                    && qtys.iter().any(|q| matches!(q, Some(21)))
+                    && qtys.iter().any(|q| matches!(q, Some(5))),
+                "t1 missing gift qtys: {qtys:?}"
+            );
+            // Last gift row is mushy on Discord compress (5↔6); accept either,
+            // but never invent money phantoms above.
+            let last_gift = qtys.iter().rev().find_map(|q| *q);
+            assert!(
+                matches!(last_gift, Some(5) | Some(6)),
+                "t1 last gift qty: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t2_072_500_482_380.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(880)))
+                    && qtys.iter().any(|q| matches!(q, Some(482))),
+                "t2 missing 880/482: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t3_049_78_72.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                !qtys.iter().any(|q| matches!(q, Some(65) | Some(660))),
+                "t3 phantom money qty: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(78)))
+                    && qtys.iter().any(|q| matches!(q, Some(72))),
+                "t3 missing 78/72: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t4_048_58_63.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(58)))
+                    && qtys.iter().any(|q| matches!(q, Some(63))),
+                "t4 missing 58/63: {qtys:?}"
             );
         }
     }
