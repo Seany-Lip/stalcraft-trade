@@ -56,6 +56,14 @@ const BANK: &[(char, [u8; CELLS])] = &[
     ('7', [126, 123, 122, 122, 122, 155, 0, 0, 0, 0, 0, 107, 0, 0, 0, 4, 66, 49, 0, 0, 0, 23, 63, 14, 0, 0, 0, 62, 26, 0, 0, 0, 44, 62, 0, 0, 0, 14, 100, 0, 0, 0, 0, 69, 52, 0, 0, 0, 19, 79, 20, 0, 0, 0]),
     ('8', [68, 238, 230, 230, 226, 56, 128, 107, 0, 0, 122, 61, 141, 58, 0, 0, 110, 55, 87, 132, 102, 102, 158, 53, 89, 173, 128, 128, 165, 51, 157, 54, 0, 0, 88, 90, 168, 2, 0, 0, 73, 121, 157, 102, 0, 7, 132, 76, 33, 139, 217, 228, 153, 21]),
     ('8', [32, 123, 138, 129, 135, 108, 71, 63, 0, 0, 0, 85, 74, 11, 0, 0, 0, 85, 41, 30, 33, 38, 43, 112, 41, 85, 65, 76, 85, 130, 89, 51, 0, 0, 0, 97, 85, 0, 0, 0, 0, 29, 83, 33, 0, 0, 5, 116, 22, 29, 74, 123, 115, 95]),
+    // Ultrawide gift «8» (880 / 482 / 380) — bright waist between the two bowls.
+    ('8', [18, 149, 222, 233, 156, 18, 146, 142, 7, 0, 128, 146, 156, 73, 0, 0, 71, 145, 146, 74, 0, 0, 91, 146, 36, 255, 255, 255, 255, 36, 169, 119, 0, 0, 65, 143, 206, 48, 0, 0, 36, 203, 176, 65, 0, 0, 56, 191, 87, 248, 236, 223, 255, 91]),
+    ('8', [18, 145, 217, 235, 158, 18, 146, 143, 8, 1, 129, 146, 146, 73, 0, 0, 63, 145, 146, 81, 0, 0, 87, 146, 36, 255, 255, 255, 255, 36, 164, 124, 0, 0, 53, 154, 200, 57, 0, 0, 28, 216, 168, 70, 0, 0, 54, 193, 87, 246, 239, 222, 255, 91]),
+    ('8', [35, 207, 255, 255, 209, 38, 152, 109, 0, 0, 83, 146, 173, 70, 0, 0, 73, 146, 146, 120, 6, 13, 141, 145, 64, 227, 212, 225, 236, 27, 188, 71, 0, 0, 59, 139, 195, 17, 0, 0, 42, 178, 173, 63, 0, 0, 93, 155, 60, 201, 255, 255, 221, 64]),
+    ('8', [18, 150, 214, 215, 151, 18, 146, 138, 5, 0, 128, 146, 167, 67, 0, 0, 70, 144, 150, 73, 0, 0, 94, 146, 38, 255, 255, 255, 255, 36, 171, 102, 0, 0, 56, 137, 205, 13, 0, 0, 39, 165, 175, 50, 0, 0, 64, 152, 86, 237, 212, 211, 248, 89]),
+    ('8', [18, 187, 253, 254, 204, 44, 146, 111, 0, 0, 56, 137, 146, 73, 0, 0, 47, 133, 126, 118, 2, 5, 126, 145, 43, 217, 184, 198, 227, 30, 161, 73, 0, 0, 36, 146, 168, 29, 0, 0, 18, 170, 152, 64, 0, 0, 64, 165, 40, 165, 249, 255, 212, 67]),
+    ('8', [74, 242, 230, 230, 242, 64, 171, 117, 0, 0, 128, 68, 194, 85, 0, 0, 128, 80, 124, 160, 102, 102, 169, 59, 115, 187, 128, 128, 179, 58, 191, 68, 0, 0, 104, 121, 201, 19, 0, 0, 100, 174, 196, 105, 9, 29, 157, 112, 49, 186, 231, 233, 184, 35]),
+    ('8', [71, 242, 230, 230, 236, 61, 143, 114, 0, 0, 125, 63, 159, 68, 0, 0, 118, 61, 101, 145, 102, 102, 161, 55, 96, 179, 128, 128, 169, 53, 172, 57, 0, 0, 93, 103, 188, 3, 0, 0, 80, 141, 170, 102, 0, 6, 132, 84, 38, 159, 224, 230, 163, 24]),
     ('9', [49, 192, 215, 202, 163, 33, 200, 37, 2, 1, 58, 137, 187, 9, 0, 0, 25, 169, 182, 9, 0, 0, 44, 182, 122, 104, 116, 119, 134, 194, 25, 80, 96, 96, 93, 183, 102, 5, 1, 0, 28, 168, 171, 8, 0, 0, 109, 131, 89, 164, 202, 201, 156, 31]),
     ('x', [255, 81, 15, 0, 51, 255, 73, 169, 77, 73, 160, 73, 0, 137, 103, 121, 173, 0, 0, 42, 111, 147, 114, 0, 0, 0, 153, 153, 0, 0, 0, 175, 109, 109, 175, 0, 85, 184, 83, 52, 126, 105, 170, 133, 50, 11, 59, 189, 224, 45, 0, 0, 41, 204]),
     ('x', [255, 51, 0, 33, 107, 203, 80, 126, 55, 82, 176, 58, 6, 154, 136, 118, 117, 0, 0, 137, 211, 142, 0, 0, 0, 59, 183, 153, 0, 0, 0, 183, 114, 96, 148, 0, 146, 117, 44, 81, 162, 0, 241, 48, 0, 55, 119, 46, 207, 41, 0, 0, 32, 161]),
@@ -88,54 +96,101 @@ struct Glyph {
 
 /// Read «x N» at the right end of a list row. None when the row has no
 /// quantity mark (a single item).
+///
+/// Accuracy-first: many crop widths × native + contrast (+ stretch only as
+/// rescue). Confusable digit pairs (6↔8, 5↔6, 1↔4, 3↔8) are reconciled.
 pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
-    // Quantity lives on the right; a tight tail beats a wide one full of name ink.
-    // strip_lines already pads vertically — do not inflate further (380→390).
-    let tight = right_tail(rect, 76);
-    let mid = right_tail(rect, (rect.w * 45 / 100 + 6).max(48));
-    let crops = [tight, mid, rect];
-
-    // Prefer a crop where native glyphs and the contrast plate agree.
-    for r in crops {
+    let mid_w = (rect.w * 45 / 100 + 6).max(48);
+    let widths = [56, 64, 76, 88, 100, mid_w];
+    // Fast path: exact native↔contrast agreement wins. Confusable pairs
+    // (75↔76, 6↔8, …) wait until every crop is checked — early reconcile on a
+    // mushy native «75» used to beat a clean contrast «76».
+    let mut confusable: Option<(u32, u32)> = None;
+    for &width in &widths {
+        let r = right_tail(rect, width);
         let n = read_mark(img, r).map(|(q, _)| q);
         let p = read_plate(&crate::geom::contrast_plate(img, r));
         if let (Some(a), Some(b)) = (n, p) {
             if a == b {
                 return Some(a);
             }
-        }
-    }
-
-    let native_tight = read_mark(img, tight).map(|(q, _)| q);
-    let native = native_tight
-        .or_else(|| read_mark(img, mid).map(|(q, _)| q))
-        .or_else(|| read_mark(img, rect).map(|(q, _)| q));
-    let plate = read_plate(&crate::geom::contrast_plate(img, tight))
-        .or_else(|| read_plate(&crate::geom::contrast_plate(img, mid)))
-        .or_else(|| read_plate(&crate::geom::contrast_plate(img, rect)));
-    match (native, plate, native_tight) {
-        (Some(a), Some(b), _) if a == b => Some(a),
-        // On TV/ultrawide, native often turns 8 into 6; the binary plate is cleaner.
-        (Some(a), Some(b), _) if plate_fixes_six(a, b) => Some(b),
-        // A one-digit tight hit must not beat a real two-digit plate (76 → «3»).
-        (Some(a), Some(b), _) if digits(a) != digits(b) => {
-            if digits(a) >= digits(b) {
-                Some(a)
-            } else {
-                Some(b)
+            if confusable.is_none() && single_confusable_swap(a, b) {
+                confusable = Some((a, b));
             }
         }
-        (_, Some(b), Some(t)) if digits(t) < digits(b) => Some(b),
-        // Same-length: tight native wins over a wide misread (380 vs 360).
-        (_, _, Some(t)) => Some(t),
-        (Some(a), _, _) => Some(a),
-        (None, Some(b), _) => Some(b),
-        _ => None,
     }
-}
+    if let Some((a, b)) = confusable {
+        // Prefer contrast on classic lookalikes (native TV mush: 76→75, 8→6).
+        return Some(reconcile_confusable(a, b, &[(a, 3), (b, 4)]));
+    }
 
-fn digits(q: u32) -> usize {
-    q.to_string().len()
+    let mut votes: Vec<(u32, i32)> = Vec::new();
+    let push = |votes: &mut Vec<(u32, i32)>, q: Option<u32>, w: i32| {
+        let Some(q) = q else { return };
+        if let Some(slot) = votes.iter_mut().find(|(v, _)| *v == q) {
+            slot.1 += w;
+        } else {
+            votes.push((q, w));
+        }
+    };
+
+    for &width in &widths {
+        let r = right_tail(rect, width);
+        // Equal weight: contrast cleans 6/8 mush but can invent «86» from «26».
+        push(&mut votes, read_mark(img, r).map(|(q, _)| q), 3);
+        push(&mut votes, read_plate(&crate::geom::contrast_plate(img, r)), 3);
+    }
+    // Stretch only when the sharp passes disagree or are empty.
+    if votes.len() != 1 {
+        for &width in &[64i32, 76, 88] {
+            let r = right_tail(rect, width);
+            push(
+                &mut votes,
+                read_plate(&crate::geom::stretch_plate(img, r, 40)),
+                1,
+            );
+            push(
+                &mut votes,
+                read_plate(&crate::geom::stretch_plate(img, r, 56)),
+                1,
+            );
+        }
+    }
+
+    if votes.is_empty() {
+        // Last resort: full-row tails + stretch.
+        let r = right_tail(rect, mid_w.max(76));
+        push(&mut votes, read_mark(img, r).map(|(q, _)| q), 2);
+        push(
+            &mut votes,
+            read_plate(&crate::geom::contrast_plate(img, r)),
+            2,
+        );
+        push(
+            &mut votes,
+            read_plate(&crate::geom::stretch_plate(img, r, 48)),
+            1,
+        );
+    }
+    if votes.is_empty() {
+        return None;
+    }
+    votes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    let (best_q, best_w) = votes[0];
+    if votes.len() == 1 || best_w >= votes.get(1).map(|v| v.1).unwrap_or(0) + 3 {
+        return Some(best_q);
+    }
+    let second = votes[1].0;
+    if !single_confusable_swap(best_q, second) {
+        // Non-lookalike split (e.g. contrast invents «86» from «26»): trust native.
+        if let Some((q, _)) = read_mark(img, right_tail(rect, mid_w.max(64))) {
+            if q == best_q || q == second {
+                return Some(q);
+            }
+        }
+        return Some(best_q);
+    }
+    Some(reconcile_confusable(best_q, second, &votes))
 }
 
 fn right_tail(rect: Rect, width: i32) -> Rect {
@@ -148,14 +203,76 @@ fn right_tail(rect: Rect, width: i32) -> Rect {
     }
 }
 
-fn plate_fixes_six(native: u32, plate: u32) -> bool {
-    let n = native.to_string();
-    let p = plate.to_string();
-    n.len() == p.len()
-        && n.len() >= 3
-        && n.chars()
-            .zip(p.chars())
-            .any(|(a, b)| a == '6' && matches!(b, '8' | '9'))
+fn confusable_digit(a: char, b: char) -> bool {
+    matches!(
+        (a, b),
+        ('6', '8')
+            | ('8', '6')
+            | ('5', '6')
+            | ('6', '5')
+            | ('1', '4')
+            | ('4', '1')
+            | ('3', '8')
+            | ('8', '3')
+    )
+}
+
+fn single_confusable_swap(a: u32, b: u32) -> bool {
+    let sa = a.to_string();
+    let sb = b.to_string();
+    if sa.len() != sb.len() {
+        return false;
+    }
+    let mut diffs = 0;
+    for (x, y) in sa.chars().zip(sb.chars()) {
+        if x == y {
+            continue;
+        }
+        if !confusable_digit(x, y) {
+            return false;
+        }
+        diffs += 1;
+        if diffs > 1 {
+            return false;
+        }
+    }
+    diffs == 1
+}
+
+/// When votes disagree only by a classic lookalike, prefer the historically
+/// safer digit (plate tends to keep «8»; flat-top keeps «5»; crossbar keeps «4»).
+fn reconcile_confusable(a: u32, b: u32, votes: &[(u32, i32)]) -> u32 {
+    if !single_confusable_swap(a, b) {
+        return a;
+    }
+    let wa = votes.iter().find(|(q, _)| *q == a).map(|(_, w)| *w).unwrap_or(0);
+    let wb = votes.iter().find(|(q, _)| *q == b).map(|(_, w)| *w).unwrap_or(0);
+    let sa = a.to_string();
+    let sb = b.to_string();
+    for (ca, cb) in sa.chars().zip(sb.chars()) {
+        if ca == cb {
+            continue;
+        }
+        // Hard preferences only where shape evidence is stable across passes.
+        // 5↔6 and 6↔8 follow vote weight — a hard «prefer 5» turned real «76»→«75».
+        let prefer_b = matches!((ca, cb), ('1', '4') | ('3', '8'))
+            || (matches!((ca, cb), ('6', '8')) && wb >= wa + 2)
+            || (matches!((ca, cb), ('6', '5')) && wb >= wa + 2);
+        let prefer_a = matches!((ca, cb), ('4', '1') | ('8', '3'))
+            || (matches!((ca, cb), ('8', '6')) && wa >= wb + 2)
+            || (matches!((ca, cb), ('5', '6')) && wa >= wb + 2);
+        if prefer_b {
+            return b;
+        }
+        if prefer_a {
+            return a;
+        }
+    }
+    if wb > wa {
+        b
+    } else {
+        a
+    }
 }
 
 /// Quantity from a black-on-white OCR plate (same glyph templates).
@@ -426,6 +543,12 @@ fn classify(g: &[f32; CELLS], digits_only: bool) -> (f32, char) {
     if matches!(best.1, '5' | '6') {
         best = disambiguate_five_six(g, best);
     }
+    // TV/native often flattens «8» into «6»; waist bar is the tell.
+    // Only when NCC already picked 6/8 — a competitive trigger was rewriting
+    // real gift «5» into «6»/«8» after five_six had fixed them.
+    if matches!(best.1, '6' | '8') {
+        best = disambiguate_six_eight(g, best);
+    }
     best
 }
 
@@ -434,38 +557,85 @@ fn disambiguate_one_four(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
     let peak = g.iter().cloned().fold(1e-6, f32::max);
     let four = best_of(g, '4');
     let one = best_of(g, '1');
-    // Mid/lower crossbar rows (open-top 4 has a bar; 1 does not).
     let cross = (0..GW)
         .map(|c| g[5 * GW + c].max(g[6 * GW + c]))
         .sum::<f32>()
         / GW as f32
         / peak;
     let cross_mid = (1..GW - 1).map(|c| g[5 * GW + c]).sum::<f32>() / (GW - 2) as f32 / peak;
-    // Stem often sits in the last two columns after resample padding.
     let right = (0..GH)
         .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
         .sum::<f32>()
         / GH as f32
         / peak;
     let left = (0..GH).map(|r| g[r * GW]).sum::<f32>() / GH as f32 / peak;
-    // Top of «1» often has a serif blob; open-top 4 is empty on the left of row 0–1.
     let top_left = g[0].max(g[GW]) / peak;
 
+    // Keep the original NCC score — boosting past the plate threshold invents
+    // phantom «x 4» on nick / header crumbs.
     if best.1 == '1' {
-        if four + 0.015 >= one && cross > 0.34 && right > 0.16 {
-            return (four.max(0.40), '4');
+        if one < 0.40 && four + 0.02 >= one && cross > 0.40 && right > 0.18 {
+            return (four.max(one), '4');
         }
-        if one < 0.42 && four + 0.01 >= one && cross_mid > 0.28 && right > left + 0.05 {
-            return (four.max(0.40), '4');
-        }
-        if one < 0.38 && cross > 0.45 && right > 0.20 {
-            return (four.max(0.40), '4');
+        if one < 0.42 && four + 0.015 >= one && cross_mid > 0.32 && right > left + 0.08 && right > 0.20 {
+            return (four.max(one), '4');
         }
     }
     if best.1 == '4' {
-        // Tall thin stem, empty crossbar, left serif → real «1».
         if one + 0.02 >= four && cross < 0.28 && right > 0.35 && top_left > 0.35 && left < 0.22 {
-            return (one.max(0.40), '1');
+            return (one.max(four), '1');
+        }
+    }
+    best
+}
+
+/// «8» has a waist bar between two bowls; «6» is open on the upper-right.
+fn disambiguate_six_eight(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
+    let six = best_of(g, '6');
+    let eight = best_of(g, '8');
+    if six < 0.28 && eight < 0.28 {
+        return best;
+    }
+    let peak = g.iter().cloned().fold(1e-6, f32::max);
+    // Horizontal bridge through mid rows — hallmark of this font's «8».
+    let waist = (1..GW - 1)
+        .map(|c| g[4 * GW + c].max(g[3 * GW + c]))
+        .sum::<f32>()
+        / (GW - 2) as f32
+        / peak;
+    let mid_left = (3..6)
+        .map(|r| g[r * GW].max(g[r * GW + 1]))
+        .sum::<f32>()
+        / 3.0
+        / peak;
+    let top_right = (1..4)
+        .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
+        .sum::<f32>()
+        / 3.0
+        / peak;
+    let bot_right = (6..GH)
+        .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
+        .sum::<f32>()
+        / (GH - 6) as f32
+        / peak;
+
+    // Require a strong waist AND competitive «8» template — otherwise «76»→«78».
+    if waist > 0.58 && mid_left > 0.35 && eight + 0.01 >= six {
+        return (eight.max(best.0), '8');
+    }
+    if best.1 == '6' && eight + 0.03 >= six && waist > 0.50 && mid_left > 0.32 {
+        return (eight.max(best.0), '8');
+    }
+    // Real «6»: open upper-right, closed lower bowl, weak waist.
+    if top_right < 0.28 && waist < 0.45 && bot_right > 0.25 && six + 0.01 >= eight {
+        return (six.max(best.0), '6');
+    }
+    if (six - eight).abs() < 0.04 {
+        if waist > 0.52 && eight >= six {
+            return (eight.max(best.0), '8');
+        }
+        if top_right < 0.26 && waist < 0.40 && six >= eight {
+            return (six.max(best.0), '6');
         }
     }
     best
@@ -479,22 +649,20 @@ fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         return best;
     }
     let peak = g.iter().cloned().fold(1e-6, f32::max);
-    // Flat top bar across the glyph — hallmark of this font's «5».
     let top0 = (0..GW).map(|c| g[c]).sum::<f32>() / GW as f32 / peak;
     let top = (0..GW)
         .map(|c| g[c].max(g[GW + c]))
         .sum::<f32>()
         / GW as f32
         / peak;
-    // Row 1 after the left stem is empty on both; row 2–3 left density differs.
     let left_lower = (5..GH).map(|r| g[r * GW].max(g[r * GW + 1])).sum::<f32>()
         / (GH - 5) as f32
         / peak;
-    // Upper-left stem only (rows 0–3) vs full-height stem of «6».
     let left_upper = (0..4).map(|r| g[r * GW]).sum::<f32>() / 4.0 / peak;
     let left_full = (0..GH).map(|r| g[r * GW]).sum::<f32>() / GH as f32 / peak;
 
     // Prefer «5» when templates agree closely and the top bar is flat/full.
+    // Multi-digit «76» is protected upstream (contrast vote / no hard prefer-5).
     if five + 0.02 >= six && top0 > 0.55 && top > 0.55 {
         return (five.max(0.36), '5');
     }

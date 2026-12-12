@@ -674,15 +674,14 @@ fn read_plate_with(
         }
     }
     let mut cands: Vec<String> = Vec::new();
-    // Soft neural plates: full row first, then name crop, 2–3 heights.
-    let mut tries = vec![
-        (rect, 64u32),
-        (rect, 96u32),
-        (name_rect, 64u32),
-    ];
+    // Prefer name crop (no «x N») so neural cannot invent 5↔6 / 1↔4 digits.
+    let mut tries = Vec::new();
     if name_rect != rect {
+        tries.push((name_rect, 64u32));
         tries.push((name_rect, 96u32));
     }
+    tries.push((rect, 64u32));
+    tries.push((rect, 96u32));
     if rect.w < 120 {
         tries.push((rect, 128u32));
     }
@@ -695,7 +694,16 @@ fn read_plate_with(
             PlateRead::Missing => return String::new(),
             PlateRead::Text(text) if !text.trim().is_empty() => {
                 note(&format!("nn{target_h} {:?}", text.trim()));
-                cands.push(text);
+                // When glyphs already have qty, drop neural's trailing «x N»
+                // so 5↔6 / 1↔4 lookalikes never enter finalize.
+                let text = if qty.is_some() {
+                    strip_trailing_qty_mark(&text)
+                } else {
+                    text
+                };
+                if !text.trim().is_empty() {
+                    cands.push(text);
+                }
             }
             PlateRead::Text(_) => note(&format!("nn{target_h} empty {}x{}", plate.width, plate.height)),
         }
@@ -876,7 +884,8 @@ fn cache_store(fp: NameFp, name: Option<String>) {
     cache.push(CacheEntry { fp, name });
 }
 
-/// Rebuild a clean «Name (Rank) x N» line. Glyph qty wins; orphan OCR tails die here.
+/// Rebuild a clean «Name (Rank) x N» line. Glyph qty always wins over neural digits
+/// (PP-OCR freely swaps 5↔6 / 1↔4 on the gray «x N» tail).
 fn finalize_line(raw: &str, glyph_qty: Option<u32>) -> String {
     let parsed = parse::parse_line(raw);
     if parsed.skip.is_some() {
@@ -906,10 +915,7 @@ fn finalize_line(raw: &str, glyph_qty: Option<u32>) -> String {
         out.push_str(rank.label());
         out.push(')');
     }
-    // Glyph qty wins when OCR mangled «x N». If both look real and disagree,
-    // prefer the OCR digit run — gray TV fonts sometimes fool templates.
     let qty = match (glyph_qty, parsed.qty) {
-        (Some(g), o) if o > 1 && g != o && trailing_qty_digits(raw) == Some(o) => o,
         (Some(g), _) => g,
         (None, o) => o,
     };
@@ -917,6 +923,46 @@ fn finalize_line(raw: &str, glyph_qty: Option<u32>) -> String {
         out.push_str(&format!(" x {qty}"));
     }
     out
+}
+
+/// Cut a trailing «x N» / «×N» so neural digit mistakes never reach qty fusion.
+fn strip_trailing_qty_mark(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = chars.len();
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    let end = i;
+    while i > 0 && (chars[i - 1].is_ascii_digit() || ocr_digit(chars[i - 1]).is_some()) {
+        i -= 1;
+    }
+    if i == end {
+        return raw.to_string();
+    }
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    if i == 0 || !is_qty_mark_char(chars[i - 1]) {
+        return raw.to_string();
+    }
+    i -= 1;
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    // Also drop a dangling «х.» / «x.» the model sometimes emits.
+    if i > 0 && chars[i - 1] == '.' {
+        let mut j = i - 1;
+        while j > 0 && chars[j - 1].is_whitespace() {
+            j -= 1;
+        }
+        if j > 0 && is_qty_mark_char(chars[j - 1]) {
+            i = j - 1;
+            while i > 0 && chars[i - 1].is_whitespace() {
+                i -= 1;
+            }
+        }
+    }
+    chars[..i].iter().collect()
 }
 
 fn trailing_qty_digits(raw: &str) -> Option<u32> {
