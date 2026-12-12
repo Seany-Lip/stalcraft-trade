@@ -19,6 +19,9 @@ pub fn spawn(tx: Sender<Ev>, shared: Arc<Shared>, icon_tx: Sender<(String, Strin
         .name("scan".into())
         .spawn(move || {
             nn_ocr::init();
+            if let Some(m) = nn_ocr::model_label() {
+                let _ = tx.send(Ev::Status(format!("OCR loaded: {m}")));
+            }
             let mut mem = Memory::new();
             loop {
                 if shared.quit.load(std::sync::atomic::Ordering::SeqCst) {
@@ -443,8 +446,8 @@ fn edit_distance(a: &str, b: &str) -> usize {
 fn read_chrome(img: RgbImage<'_>, rect: Rect) -> String {
     let plate = geom::scaled_plate(img, rect, 110, true);
     let plate = geom::crop_ink(&plate).unwrap_or(plate);
-    match recognize_plate(&plate) {
-        PlateRead::Text(text) => text,
+    match recognize_plate_scored(&plate) {
+        PlateRead::Hit(hit) => hit.text,
         PlateRead::Missing => String::new(),
     }
 }
@@ -673,40 +676,110 @@ fn read_plate_with(
             }
         }
     }
-    let mut cands: Vec<String> = Vec::new();
+    let mut cands: Vec<(String, f32)> = Vec::new();
     // Prefer name crop (no «x N») so neural cannot invent 5↔6 / 1↔4 digits.
-    let mut tries = Vec::new();
-    if name_rect != rect {
-        tries.push((name_rect, 64u32));
-        tries.push((name_rect, 96u32));
-    }
-    tries.push((rect, 64u32));
-    tries.push((rect, 96u32));
-    if rect.w < 120 {
-        tries.push((rect, 128u32));
-    }
-    for (src, target_h) in tries {
+    // Soft multi-scale first; hard binary contrast only as rescue.
+    let soft_heights: &[u32] = if rect.w < 100 {
+        &[48, 64, 80, 96, 120, 144]
+    } else if rect.w < 180 {
+        &[48, 64, 80, 96, 120]
+    } else {
+        &[48, 64, 80, 96, 112]
+    };
+    let hard_heights: &[u32] = &[64, 96, 120];
+
+    /// `true` = engine missing (abort). `false` = keep going.
+    fn nn_pass(
+        img: RgbImage<'_>,
+        src: Rect,
+        target_h: u32,
+        contrast: bool,
+        qty: Option<u32>,
+        cands: &mut Vec<(String, f32)>,
+    ) -> bool {
         if src.w < 24 {
-            continue;
+            return false;
         }
-        let plate = geom::ocr_plate(img, src, target_h);
-        match recognize_plate(&plate) {
-            PlateRead::Missing => return String::new(),
-            PlateRead::Text(text) if !text.trim().is_empty() => {
-                note(&format!("nn{target_h} {:?}", text.trim()));
-                // When glyphs already have qty, drop neural's trailing «x N»
-                // so 5↔6 / 1↔4 lookalikes never enter finalize.
+        // Soft path: no fat white pad — PP-OCR v6 blanked on over-padded plates.
+        // Hard path: crop_ink + light pad for binary ink.
+        let plate = if contrast {
+            let hard = geom::scaled_plate(img, src, target_h, true);
+            let hard = geom::crop_ink(&hard).unwrap_or(hard);
+            light_pad_plate(&hard)
+        } else {
+            geom::ocr_plate(img, src, target_h)
+        };
+        match recognize_plate_scored(&plate) {
+            PlateRead::Missing => true,
+            PlateRead::Hit(hit) if !hit.text.trim().is_empty() => {
+                let tag = if contrast { "nnC" } else { "nn" };
+                note(&format!(
+                    "{tag}{target_h} conf={:.2} {:?}",
+                    hit.conf,
+                    hit.text.trim()
+                ));
                 let text = if qty.is_some() {
-                    strip_trailing_qty_mark(&text)
+                    strip_trailing_qty_mark(&hit.text)
                 } else {
-                    text
+                    hit.text
                 };
                 if !text.trim().is_empty() {
-                    cands.push(text);
+                    cands.push((text, hit.conf));
+                }
+                false
+            }
+            PlateRead::Hit(_) => {
+                note(&format!(
+                    "nn{target_h} empty {}x{}",
+                    plate.width, plate.height
+                ));
+                false
+            }
+        }
+    }
+    let strong_hit = |cands: &[(String, f32)]| -> bool {
+        catalog.is_some_and(|cat| {
+            cands.iter().any(|(t, c)| {
+                *c >= 0.55 && catalog_hit(t, cat) && name_richness(t, Some(cat)) >= 8_000
+            })
+        })
+    };
+
+    let mut missing = false;
+    'soft: {
+        for &h in soft_heights {
+            if name_rect != rect && nn_pass(img, name_rect, h, false, qty, &mut cands) {
+                missing = true;
+                break 'soft;
+            }
+            if nn_pass(img, rect, h, false, qty, &mut cands) {
+                missing = true;
+                break 'soft;
+            }
+            if strong_hit(&cands) {
+                break 'soft;
+            }
+        }
+    }
+    if !missing && !strong_hit(&cands) {
+        'hard: {
+            for &h in hard_heights {
+                if name_rect != rect && nn_pass(img, name_rect, h, true, qty, &mut cands) {
+                    missing = true;
+                    break 'hard;
+                }
+                if nn_pass(img, rect, h, true, qty, &mut cands) {
+                    missing = true;
+                    break 'hard;
+                }
+                if strong_hit(&cands) {
+                    break 'hard;
                 }
             }
-            PlateRead::Text(_) => note(&format!("nn{target_h} empty {}x{}", plate.width, plate.height)),
         }
+    }
+    if missing {
+        return String::new();
     }
     if cands.is_empty() {
         return if let Some(qty) = qty {
@@ -717,9 +790,14 @@ fn read_plate_with(
     }
     let mut best = cands
         .iter()
-        .max_by_key(|t| name_richness(t, catalog))
-        .cloned()
+        .max_by(|(a, ca), (b, cb)| {
+            name_richness(a, catalog)
+                .cmp(&name_richness(b, catalog))
+                .then_with(|| ca.partial_cmp(cb).unwrap_or(std::cmp::Ordering::Equal))
+        })
+        .map(|(t, _)| t.clone())
         .unwrap_or_default();
+    let cand_texts: Vec<String> = cands.iter().map(|(t, _)| t.clone()).collect();
     // Optional WinOCR English splice for Latin codes when the catalog misses.
     if let Some(cat) = catalog {
         let latin_like = best.chars().any(|c| c.is_ascii_alphanumeric())
@@ -745,7 +823,7 @@ fn read_plate_with(
             let mut pool: Vec<String> = Vec::new();
             for e in &en {
                 pool.push(e.clone());
-                for r in cands.iter().take(2) {
+                for r in cand_texts.iter().take(2) {
                     pool.extend(splice_words(r, e));
                 }
             }
@@ -761,7 +839,7 @@ fn read_plate_with(
     }
     if let Some(cat) = catalog {
         if !catalog_hit(&best, cat) && rect.w < 100 {
-            if let Some(code) = recover_short_code(&cands, cat) {
+            if let Some(code) = recover_short_code(&cand_texts, cat) {
                 note(&format!("code {code:?}"));
                 best = code;
             }
@@ -769,7 +847,7 @@ fn read_plate_with(
     }
     // Neural digits only fill gaps — never override same-length glyph qty.
     if qty.is_none() {
-        if let Some(ocr_q) = cands.iter().filter_map(|c| trailing_qty_digits(c)).max() {
+        if let Some(ocr_q) = cand_texts.iter().filter_map(|c| trailing_qty_digits(c)).max() {
             note(&format!("nn-qty {ocr_q}"));
             qty = Some(ocr_q);
         }
@@ -1165,13 +1243,13 @@ fn has_qty_mark(s: &str) -> bool {
 }
 
 enum PlateRead {
-    Text(String),
+    Hit(nn_ocr::NnHit),
     Missing,
 }
 
-fn recognize_plate(plate: &geom::Plate) -> PlateRead {
-    match nn_ocr::recognize_plate(plate) {
-        Ok(text) => PlateRead::Text(text),
+fn recognize_plate_scored(plate: &geom::Plate) -> PlateRead {
+    match nn_ocr::recognize_plate_scored(plate) {
+        Ok(hit) => PlateRead::Hit(hit),
         Err(NnOcrError::MissingModel(e)) => {
             note(&format!("nn missing {e}"));
             mark_missing();
@@ -1179,9 +1257,19 @@ fn recognize_plate(plate: &geom::Plate) -> PlateRead {
         }
         Err(NnOcrError::Failed(e)) => {
             note(&format!("nn failed {e}"));
-            PlateRead::Text(String::new())
+            PlateRead::Hit(nn_ocr::NnHit {
+                text: String::new(),
+                conf: 0.0,
+            })
         }
     }
+}
+
+/// Thin white margin for binary plates / English WinOCR — keep tiny so PP-OCR
+/// aspect ratio stays sane.
+fn light_pad_plate(plate: &geom::Plate) -> geom::Plate {
+    let m = (plate.height / 8).clamp(4, 12);
+    pad_plate_m(plate, m)
 }
 
 /// WinOCR returns nothing for short words cropped tight to the ink; give it
@@ -1192,6 +1280,10 @@ fn pad_plate(plate: &geom::Plate) -> geom::Plate {
     } else {
         (plate.height / 3).max(10)
     };
+    pad_plate_m(plate, m)
+}
+
+fn pad_plate_m(plate: &geom::Plate, m: u32) -> geom::Plate {
     let w = plate.width + m * 2;
     let h = plate.height + m * 2;
     let mut rgba = vec![255u8; (w * h * 4) as usize];

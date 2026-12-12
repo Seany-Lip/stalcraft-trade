@@ -19,3 +19,8 @@ desk-*.png
 dbg-*.png
 plate-*.png
 ocr-last.txt
+models/ocr/cyrillic_PP-OCRv5_mobile_rec.onnx
+models/ocr/cyrillic_PP-OCRv6_medium_rec.onnx
+models/ocr/ppocr_keys.txt
+models/ocr/ppocr_keys_v6.txt
+models/ocr/inference_v6.yml

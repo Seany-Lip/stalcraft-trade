@@ -23,15 +23,15 @@ Windows-оверлей для окна **«Обмен между игрокам�
 
 ---
 
-## OCR (v2)
+## OCR (v2.2)
 
-Имена читает **локальная нейросеть** (Cyrillic PP-OCR на ONNX). Языковой пакет Windows **ru-RU больше не нужен**.
+Имена читает **локальная нейросеть** (Cyrillic **PP-OCRv6 medium** на ONNX, ~60 MB). Языковой пакет Windows **ru-RU больше не нужен**.
 
-Количество `x N` читается отдельно по шаблонам глифов игрового шрифта.
+Количество `x N` читается отдельно по шаблонам глифов игрового шрифта (нейронка qty не перебивает).
 
 В zip уже лежат:
 
-- `models/cyrillic_PP-OCRv5_mobile_rec.onnx` + `ppocr_keys.txt`
+- `models/cyrillic_PP-OCRv6_medium_rec.onnx` + `cyrillic_PP-OCRv5_mobile_rec.onnx` + `ppocr_keys.txt` (dual: лучший conf)
 - `runtime/onnxruntime.dll`
 
 Если статус «Нет модели OCR» — архив распакован не полностью (нет `models/` или `runtime/` рядом с exe).
@@ -111,7 +111,7 @@ https://github.com/Seany-Lip/stalcraft-trade/issues/new
 
 1. что делал и что ожидал;
 2. что вышло вместо этого;
-3. версия — тег релиза с GitHub (например `v2.1.0`).
+3. версия — тег релиза с GitHub (например `v2.2.0`).
 
 И приложи, чем можешь:
 

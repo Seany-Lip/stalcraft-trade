@@ -1,5 +1,8 @@
 //! Local Cyrillic PP-OCR recognition (ONNX). Recognition-only — line boxes
 //! come from `strip_lines`. Models + `onnxruntime.dll` ship next to the exe.
+//!
+//! Loads **PP-OCRv6 medium** and/or **v5 mobile** (same 850-char dict). Every
+//! plate is scored on all loaded engines; the highest-confidence hit wins.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -14,12 +17,22 @@ const REC_H: u32 = 48;
 const MAX_W: u32 = 3200;
 const EMBEDDED_KEYS: &str = include_str!("../../models/ocr/ppocr_keys.txt");
 
+const MODEL_CANDIDATES: &[&str] = &[
+    "cyrillic_PP-OCRv6_medium_rec.onnx",
+    "cyrillic_PP-OCRv5_mobile_rec.onnx",
+];
+
+struct ModelSlot {
+    session: Mutex<Session>,
+    input_name: String,
+    label: String,
+}
+
 struct Engine {
     _env: Environment,
-    session: Mutex<Session>,
+    models: Vec<ModelSlot>,
     /// Index 0 = CTC blank; 1.. = dict chars (+ trailing space).
     charset: Vec<char>,
-    input_name: String,
 }
 
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
@@ -30,6 +43,13 @@ pub enum NnOcrError {
     Failed(String),
 }
 
+#[derive(Debug, Clone)]
+pub struct NnHit {
+    pub text: String,
+    /// Mean peak CTC softmax over non-blank steps (0..1-ish).
+    pub conf: f32,
+}
+
 pub fn init() {
     let _ = engine();
 }
@@ -38,8 +58,22 @@ pub fn available() -> bool {
     engine().is_ok()
 }
 
+pub fn model_label() -> Option<String> {
+    engine().ok().map(|e| {
+        e.models
+            .iter()
+            .map(|m| m.label.as_str())
+            .collect::<Vec<_>>()
+            .join("+")
+    })
+}
+
 /// Soft plate → Cyrillic text. Empty string on failure (not missing-engine).
 pub fn recognize_plate(plate: &Plate) -> Result<String, NnOcrError> {
+    Ok(recognize_plate_scored(plate)?.text)
+}
+
+pub fn recognize_plate_scored(plate: &Plate) -> Result<NnHit, NnOcrError> {
     let eng = match engine() {
         Ok(e) => e,
         Err(s) => {
@@ -51,19 +85,52 @@ pub fn recognize_plate(plate: &Plate) -> Result<String, NnOcrError> {
         }
     };
     let (shape_and_data, _w) = preprocess(plate);
-    let mut session = eng
-        .session
-        .lock()
-        .map_err(|_| NnOcrError::Failed("ocr session lock".into()))?;
-    let input = Tensor::from_array(shape_and_data).map_err(|e| NnOcrError::Failed(e.to_string()))?;
-    let outputs = session
-        .run(ort::inputs![eng.input_name.as_str() => input])
-        .map_err(|e| NnOcrError::Failed(e.to_string()))?;
-    let (shape, data) = outputs[0]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| NnOcrError::Failed(e.to_string()))?;
-    let dims: Vec<i64> = shape.iter().copied().collect();
-    Ok(ctc_decode(data, &dims, &eng.charset))
+    let mut best = NnHit {
+        text: String::new(),
+        conf: -1.0,
+    };
+    for slot in &eng.models {
+        let mut session = slot
+            .session
+            .lock()
+            .map_err(|_| NnOcrError::Failed("ocr session lock".into()))?;
+        let input =
+            Tensor::from_array(shape_and_data.clone()).map_err(|e| NnOcrError::Failed(e.to_string()))?;
+        let outputs = match session.run(ort::inputs![slot.input_name.as_str() => input]) {
+            Ok(o) => o,
+            Err(e) => {
+                // One bad engine shouldn't kill the other.
+                let _ = e;
+                continue;
+            }
+        };
+        let (shape, data) = match outputs[0].try_extract_tensor::<f32>() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let dims: Vec<i64> = shape.iter().copied().collect();
+        let hit = ctc_decode(data, &dims, &eng.charset);
+        if hit.text.trim().is_empty() {
+            continue;
+        }
+        // Prefer higher confidence; on a tie prefer the longer Cyrillic run.
+        let better = hit.conf > best.conf + 0.02
+            || ((hit.conf - best.conf).abs() <= 0.02
+                && cyr_count(&hit.text) > cyr_count(&best.text));
+        if better {
+            best = hit;
+        }
+    }
+    if best.conf < 0.0 {
+        best.conf = 0.0;
+    }
+    Ok(best)
+}
+
+fn cyr_count(s: &str) -> usize {
+    s.chars()
+        .filter(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'))
+        .count()
 }
 
 fn engine() -> Result<&'static Engine, &'static String> {
@@ -73,9 +140,6 @@ fn engine() -> Result<&'static Engine, &'static String> {
 fn build_engine() -> Result<Engine, String> {
     let dll = find_ort_dll().ok_or_else(|| {
         "нет onnxruntime.dll рядом с exe (папка runtime/)".to_string()
-    })?;
-    let model = find_model().ok_or_else(|| {
-        "нет модели OCR: models/cyrillic_PP-OCRv5_mobile_rec.onnx".to_string()
     })?;
     let charset = load_charset();
     if charset.len() < 100 {
@@ -88,22 +152,45 @@ fn build_engine() -> Result<Engine, String> {
         .build()
         .map_err(|e| format!("ort env: {e}"))?;
 
-    let mut builder = Session::builder(&env).map_err(|e| format!("ort session: {e}"))?;
-    let session = builder
-        .commit_from_file(&model)
-        .map_err(|e| format!("ort model {}: {e}", model.display()))?;
-
-    let input_name = session
-        .inputs()
-        .first()
-        .map(|i| i.name().to_string())
-        .unwrap_or_else(|| "x".into());
+    let mut models = Vec::new();
+    for name in MODEL_CANDIDATES {
+        let Some(path) = search_asset(name) else {
+            continue;
+        };
+        let mut builder = Session::builder(&env)
+            .map_err(|e| format!("ort session: {e}"))?
+            .with_intra_threads(4)
+            .map_err(|e| format!("ort intra threads: {e}"))?
+            .with_inter_threads(1)
+            .map_err(|e| format!("ort inter threads: {e}"))?;
+        let session = match builder.commit_from_file(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("ocr skip {}: {e}", path.display());
+                continue;
+            }
+        };
+        let input_name = session
+            .inputs()
+            .first()
+            .map(|i| i.name().to_string())
+            .unwrap_or_else(|| "x".into());
+        models.push(ModelSlot {
+            session: Mutex::new(session),
+            input_name,
+            label: (*name).to_string(),
+        });
+    }
+    if models.is_empty() {
+        return Err(
+            "нет модели OCR: models/cyrillic_PP-OCRv6_medium_rec.onnx (или v5 mobile)".into(),
+        );
+    }
 
     Ok(Engine {
         _env: env,
-        session: Mutex::new(session),
+        models,
         charset,
-        input_name,
     })
 }
 
@@ -145,10 +232,6 @@ fn find_ort_dll() -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn find_model() -> Option<PathBuf> {
-    search_asset("cyrillic_PP-OCRv5_mobile_rec.onnx")
 }
 
 fn find_keys() -> Option<PathBuf> {
@@ -230,26 +313,32 @@ fn preprocess(plate: &Plate) -> (([usize; 4], Vec<f32>), u32) {
     (([1, 3, th as usize, tw as usize], bgr), tw)
 }
 
-fn ctc_decode(data: &[f32], shape: &[i64], charset: &[char]) -> String {
-    // Model emits [1, T, C] with C=852 (softmax).
+fn ctc_decode(data: &[f32], shape: &[i64], charset: &[char]) -> NnHit {
     let (t, c, classes_last) = match shape {
         [1, t, c] | [t, c] => (*t as usize, *c as usize, true),
-        [1, c, t] if (*c as usize) >= charset.len().saturating_sub(2) => {
-            (*t as usize, *c as usize, false)
-        }
         [b, t, c] if *b == 1 => (*t as usize, *c as usize, true),
         _ if !data.is_empty() && !charset.is_empty() => {
             let c = charset.len();
             let t = data.len() / c.max(1);
             (t, c, true)
         }
-        _ => return String::new(),
+        _ => {
+            return NnHit {
+                text: String::new(),
+                conf: 0.0,
+            };
+        }
     };
     if t == 0 || c == 0 {
-        return String::new();
+        return NnHit {
+            text: String::new(),
+            conf: 0.0,
+        };
     }
     let mut prev = usize::MAX;
     let mut out = String::new();
+    let mut conf_sum = 0f32;
+    let mut conf_n = 0u32;
     for ti in 0..t {
         let mut best_i = 0usize;
         let mut best_v = f32::NEG_INFINITY;
@@ -264,14 +353,26 @@ fn ctc_decode(data: &[f32], shape: &[i64], charset: &[char]) -> String {
                 best_i = ci;
             }
         }
+        let peak = if best_v >= 0.0 && best_v <= 1.0 + 1e-3 {
+            best_v
+        } else {
+            1.0 / (1.0 + (-best_v).exp())
+        };
         if best_i != 0 && best_i != prev {
             if let Some(ch) = charset.get(best_i).copied() {
                 if ch != '\0' {
                     out.push(ch);
+                    conf_sum += peak;
+                    conf_n += 1;
                 }
             }
         }
         prev = best_i;
     }
-    out
+    let conf = if conf_n == 0 {
+        0.0
+    } else {
+        conf_sum / conf_n as f32
+    };
+    NnHit { text: out, conf }
 }
