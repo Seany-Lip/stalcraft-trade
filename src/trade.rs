@@ -101,7 +101,7 @@ fn price_line(
     let Some(catalog) = catalog else {
         return bare(line, RowSource::Loading, "база ещё качается".into(), true);
     };
-    let (name, qty, hit) = catalog.resolve(&line.name, line.qty, line.rank, aliases);
+    let (name, qty, hit) = catalog.resolve_priced(&line.name, line.qty, line.rank, aliases, overrides);
     match hit {
         MatchKind::None => bare(line, RowSource::Unmatched, "нет в базе — привяжите в своих ценах".into(), true),
         MatchKind::Many { ids } => {
@@ -244,13 +244,18 @@ fn bare(line: &ParsedLine, source: RowSource, detail: String, warn: bool) -> Row
     }
 }
 
-pub fn ids_to_quote(lines: &[ParsedLine], catalog: &Catalog, aliases: &BTreeMap<String, String>) -> Vec<String> {
+pub fn ids_to_quote(
+    lines: &[ParsedLine],
+    catalog: &Catalog,
+    aliases: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, i64>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for line in lines {
         if line.skip.is_some() {
             continue;
         }
-        let (_n, _q, hit) = catalog.resolve(&line.name, line.qty, line.rank, aliases);
+        let (_n, _q, hit) = catalog.resolve_priced(&line.name, line.qty, line.rank, aliases, overrides);
         match hit {
             MatchKind::One { id, .. } => push_unique(&mut out, id),
             MatchKind::Many { ids } => {
@@ -297,6 +302,35 @@ mod tests {
         let side = valuate(&[line], Some(&catalog), &BTreeMap::new(), &over, &quotes, true);
         assert_eq!(side.known_total, 400);
         assert_eq!(side.rows[0].source, RowSource::Custom);
+    }
+
+    #[test]
+    fn priced_gift_beats_crate_and_keeps_custom_price() {
+        let catalog = Catalog::from_listing_json(
+            r#"[
+                {"id":"5d61baiZ","name":{"ru":"Большой подарок"},"color":"DEFAULT"},
+                {"id":"tzSwN10T","name":{"ru":"Большой ящик с подарками"},"color":"DEFAULT"}
+            ]"#
+            .as_bytes(),
+        )
+        .unwrap();
+        let mut over = BTreeMap::new();
+        over.insert("5d61baiZ".into(), 1500);
+        let line = parse::parse_line("Большой псдарок × 2");
+        let side = valuate(&[line], Some(&catalog), &BTreeMap::new(), &over, &HashMap::new(), true);
+        assert_eq!(side.rows[0].item_id.as_deref(), Some("5d61baiZ"));
+        assert_eq!(side.rows[0].source, RowSource::Custom);
+        assert_eq!(side.known_total, 3000);
+        let crate_line = parse::parse_line("Большой ящик с подарками × 1");
+        let side = valuate(
+            &[crate_line],
+            Some(&catalog),
+            &BTreeMap::new(),
+            &over,
+            &HashMap::new(),
+            true,
+        );
+        assert_eq!(side.rows[0].item_id.as_deref(), Some("tzSwN10T"));
     }
 
     #[test]

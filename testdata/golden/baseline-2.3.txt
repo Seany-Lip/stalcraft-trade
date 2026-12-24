@@ -1,0 +1,26 @@
+STALCRAFT Trade 2.3.0 golden baseline (qty + row recall, no name OCR)
+
+native-1920-last.png          7/7 qty 7/7
+native-1920-old01.png         7/7 qty 7/7
+discord-t2.png                2/3 qty miss 380 (row drop)
+ultrawide-222.png             2/2
+native-1920-overlay.png       8/8
+native-1080-old05.png         7/7
+ultrawide-111.png             2/3 qty miss 380 (row drop)
+discord-t1.png                5/5
+discord-t3.png                2/2
+discord-t4.png                2/2
+discord-huge215.png           1/1
+native-1920-last-light.png    7/7 rows, qty 3/7 (unread 26/100/2, 100→10)
+ultrawide-111-light.png       3/3 rows, qty 0/3
+discord-t1-light.png          5/5 rows, qty 3/5
+native-1080-old05-gray.png    NO PANEL
+native-1920-last-blur.png     0/7 rows
+ultrawide-111-blur.png        2/3, qty 86 vs 880
+discord-t1-blur.png           1/5 rows
+
+ALL: panel 17/18, row-recall 75.0%, qty-exact 65.9%, miss 23, wrong 5
+native: row-recall 97.1%, qty-exact 97.1%
+light: qty-exact 40.0%
+blur: row-recall 20.0%
+test split: row-recall 69.2%, qty-exact 57.1%

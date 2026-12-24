@@ -287,6 +287,7 @@ fn is_chrome(folded: &str) -> bool {
         "езс",
         "выйти",
         "группир",
+        "рубл",
     ];
     if KEYS.iter().any(|key| folded.contains(key)) {
         return true;
@@ -649,6 +650,8 @@ mod tests {
         assert!(parse_line("60.07 кг").skip.is_some());
         assert!(parse_line("Группировать предметы").skip.is_some());
         assert!(parse_line("Вы лплучите [21 E кг]").skip.is_some());
+        assert!(parse_line("319 865 рублей").skip.is_some());
+        assert!(parse_line("3 499 920 рублей").skip.is_some());
         assert_eq!(parse_line("Протоартефакт x 26").qty, 26);
         assert_eq!(parse_line("Янтарная полынь x 2").qty, 2);
         assert_eq!(parse_line("Набор компонентов брони (Мастер) x 100").qty, 100);

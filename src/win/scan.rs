@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +19,9 @@ pub fn spawn(tx: Sender<Ev>, shared: Arc<Shared>, icon_tx: Sender<(String, Strin
         .name("scan".into())
         .spawn(move || {
             nn_ocr::init();
-            if let Some(m) = nn_ocr::model_label() {
+            if stalcraft_trade::name_rec::available() {
+                let _ = tx.send(Ev::Status("OCR loaded: name_rec+digit_cnn".into()));
+            } else if let Some(m) = nn_ocr::model_label() {
                 let _ = tx.send(Ev::Status(format!("OCR loaded: {m}")));
             }
             let mut mem = Memory::new();
@@ -200,6 +202,8 @@ fn pass(tx: &Sender<Ev>, shared: &Shared, icon_tx: &Sender<(String, String)>, fo
         tx,
         "top",
         catalog.as_deref(),
+        &cfg.aliases,
+        &cfg.overrides,
         (0, total_lines),
     );
     let bottom = read_lines_tagged(
@@ -209,6 +213,8 @@ fn pass(tx: &Sender<Ev>, shared: &Shared, icon_tx: &Sender<(String, String)>, fo
         tx,
         "bot",
         catalog.as_deref(),
+        &cfg.aliases,
+        &cfg.overrides,
         (top_rects.len().min(40), total_lines),
     );
     let _ = tx.send(Ev::Progress(None));
@@ -232,8 +238,8 @@ fn pass(tx: &Sender<Ev>, shared: &Shared, icon_tx: &Sender<(String, String)>, fo
     let Some(catalog) = catalog else {
         return Ok(());
     };
-    let mut ids = trade::ids_to_quote(&top, &catalog, &cfg.aliases);
-    for id in trade::ids_to_quote(&bottom, &catalog, &cfg.aliases) {
+    let mut ids = trade::ids_to_quote(&top, &catalog, &cfg.aliases, &cfg.overrides);
+    for id in trade::ids_to_quote(&bottom, &catalog, &cfg.aliases, &cfg.overrides) {
         if !ids.iter().any(|e| e == &id) {
             ids.push(id);
         }
@@ -323,7 +329,7 @@ fn lists(
         }
     }
     if let Some(layout) = layout {
-        let lines = geom::strip_lines(img, layout.lists);
+        let lines = stalcraft_trade::row_det::detect_rows(img, layout.lists);
         return sort_blocks(img, layout.window, geom::split_blocks(&lines));
     }
     // The first line of each list is always the «Вы отдаёте / получаете … кг»
@@ -345,28 +351,40 @@ enum Side {
 }
 
 /// Each block of rows starts with chrome: an optional «Группировать предметы»
-/// checkbox row, then always the «Вы отдадите / Вы получите (… кг)» header,
-/// which tells the side. A side with nothing offered has no block at all, so
-/// it simply stays empty.
+/// checkbox row, then the «Вы отдадите / Вы получите (… кг)» header, which
+/// tells the side. Blur can hide both chrome rows; never drop a row that still
+/// carries a quantity mark or a readable item name.
 fn sort_blocks(img: RgbImage<'_>, window: Rect, blocks: Vec<Vec<Rect>>) -> (Vec<Rect>, Vec<Rect>) {
     let mut sorted: Vec<(Option<Side>, Vec<Rect>)> = Vec::new();
     for block in blocks {
         let mut skip = 0;
         let mut side = None;
-        if let Some(first) = block.first() {
-            let text = parse::normalize(&read_chrome(img, *first));
-            let checkbox = geom::starts_with_box(img, *first)
+        while skip < block.len() && skip < 4 {
+            let rect = block[skip];
+            let raw = read_chrome(img, rect);
+            let text = parse::normalize(&raw);
+            let checkbox = geom::starts_with_box(img, rect)
                 || ["груп", "руппир", "пиров", "предм"].iter().any(|k| text.contains(k));
-            let header_text = if checkbox {
-                skip = 1;
-                block.get(1).map(|r| parse::normalize(&read_chrome(img, *r))).unwrap_or_default()
-            } else {
-                text
-            };
-            if block.len() > skip {
-                side = header_side(&header_text);
-                skip += 1;
+            let header = header_side(&text);
+            let parsed = parse::parse_line(&raw);
+            let named_item = parsed.skip.is_none()
+                && parsed.name.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+            // Money / header rows sometimes invent a qty from the digits, so a
+            // quantity mark is not enough to keep the row.
+            let chrome = checkbox
+                || header.is_some()
+                || text.contains("рубле")
+                || (!named_item && parsed.skip.is_some())
+                || (!named_item
+                    && looks_like_header_row(img, rect)
+                    && stalcraft_trade::qty::read(img, rect).is_none());
+            if !chrome {
+                break;
             }
+            if side.is_none() {
+                side = header;
+            }
+            skip += 1;
         }
         let rows: Vec<Rect> = block.into_iter().skip(skip).collect();
         sorted.push((side, rows));
@@ -442,6 +460,11 @@ fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// «Вы отдадите / получите (… кг)» has no «x N» and is a short gray label.
+fn looks_like_header_row(img: RgbImage<'_>, rect: Rect) -> bool {
+    stalcraft_trade::qty::read(img, rect).is_none() && rect.w > 80 && rect.w < 220
+}
+
 /// One quick OCR pass, enough to tell header/checkbox rows apart.
 fn read_chrome(img: RgbImage<'_>, rect: Rect) -> String {
     let plate = geom::scaled_plate(img, rect, 110, true);
@@ -495,7 +518,9 @@ fn read_lines(
     missing_sent: &mut bool,
     tx: &Sender<Ev>,
 ) -> Vec<ParsedLine> {
-    read_lines_tagged(img, rects, missing_sent, tx, "lines", None, (0, 1))
+    let empty_s = BTreeMap::new();
+    let empty_p = BTreeMap::new();
+    read_lines_tagged(img, rects, missing_sent, tx, "lines", None, &empty_s, &empty_p, (0, 1))
 }
 
 fn read_lines_tagged(
@@ -505,6 +530,8 @@ fn read_lines_tagged(
     tx: &Sender<Ev>,
     tag: &str,
     catalog: Option<&stalcraft_trade::catalog::Catalog>,
+    aliases: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, i64>,
     progress: (usize, usize),
 ) -> Vec<ParsedLine> {
     let mut out = Vec::new();
@@ -527,6 +554,8 @@ fn read_lines_tagged(
         for _ in 0..workers {
             let txc = tx.clone();
             let (rects, texts, next, done) = (&rects, &texts, &next, &done);
+            let aliases = aliases;
+            let overrides = overrides;
             scope.spawn(move || {
                 nn_ocr::init();
                 loop {
@@ -536,7 +565,7 @@ fn read_lines_tagged(
                     }
                     let started = Instant::now();
                     PLATE_NOTE.with(|n| n.borrow_mut().clear());
-                    let text = read_plate_with(img, rects[idx], catalog);
+                    let text = read_plate_with(img, rects[idx], catalog, aliases, overrides);
                     let note = PLATE_NOTE.with(|n| n.borrow().clone());
                     let note = format!("{} ms{note}", started.elapsed().as_millis());
                     if let Ok(mut g) = texts.lock() {
@@ -638,212 +667,130 @@ fn note(s: &str) {
 }
 
 fn read_plate(img: RgbImage<'_>, rect: Rect) -> String {
-    read_plate_with(img, rect, None)
+    let empty_s = BTreeMap::new();
+    let empty_p = BTreeMap::new();
+    read_plate_with(img, rect, None, &empty_s, &empty_p)
 }
 
 fn read_plate_with(
     img: RgbImage<'_>,
     rect: Rect,
     catalog: Option<&stalcraft_trade::catalog::Catalog>,
+    aliases: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, i64>,
 ) -> String {
-    // Digits: glyph templates are primary. Neural OCR is for names.
+    // Qty comes only from the digit head after a verified «x».
     let mark = stalcraft_trade::qty::read_mark_scored(img, rect);
-    let fused_qty = stalcraft_trade::qty::read(img, rect);
-    let mut qty = fused_qty.or_else(|| mark.map(|(q, _, _)| q));
-    // Weak «x» must not crop the name — OCR the full row instead.
+    let qty = stalcraft_trade::qty::read(img, rect);
     let name_rect = match mark {
-        // Leave a few px before «x» so the last letter isn't clipped for NN.
         Some((_, mark_x, x_score)) if x_score >= 0.45 && mark_x - rect.x >= 16 => Rect {
             w: (mark_x - rect.x - 4).max(16),
             ..rect
         },
         _ => rect,
     };
-    let mut cands: Vec<(String, f32)> = Vec::new();
-    // Prefer name crop (no «x N») so neural cannot invent 5↔6 / 1↔4 digits.
-    // Soft multi-scale first; hard binary contrast only as rescue.
-    let soft_heights: &[u32] = if rect.w < 100 {
-        &[48, 64, 80, 96, 120, 144]
-    } else if rect.w < 180 {
-        &[48, 64, 80, 96, 120]
-    } else {
-        &[48, 64, 80, 96, 112]
-    };
-    let hard_heights: &[u32] = &[64, 96, 120];
 
-    /// `true` = engine missing (abort). `false` = keep going.
-    fn nn_pass(
-        img: RgbImage<'_>,
-        src: Rect,
-        target_h: u32,
-        contrast: bool,
-        qty: Option<u32>,
-        cands: &mut Vec<(String, f32)>,
-    ) -> bool {
-        if src.w < 24 {
-            return false;
-        }
-        // Soft path: no fat white pad — PP-OCR v6 blanked on over-padded plates.
-        // Hard path: crop_ink + light pad for binary ink.
-        let plate = if contrast {
-            let hard = geom::scaled_plate(img, src, target_h, true);
-            let hard = geom::crop_ink(&hard).unwrap_or(hard);
-            light_pad_plate(&hard)
-        } else {
-            geom::ocr_plate(img, src, target_h)
-        };
-        match recognize_plate_scored(&plate) {
-            PlateRead::Missing => true,
-            PlateRead::Hit(hit) if !hit.text.trim().is_empty() => {
-                let tag = if contrast { "nnC" } else { "nn" };
-                note(&format!(
-                    "{tag}{target_h} conf={:.2} {:?}",
-                    hit.conf,
-                    hit.text.trim()
-                ));
-                let text = if qty.is_some() {
-                    strip_trailing_qty_mark(&hit.text)
-                } else {
-                    hit.text
-                };
-                if !text.trim().is_empty() {
-                    cands.push((text, hit.conf));
-                }
-                false
-            }
-            PlateRead::Hit(_) => {
-                note(&format!(
-                    "nn{target_h} empty {}x{}",
-                    plate.width, plate.height
-                ));
-                false
+    let mut recs: Vec<(String, f32, bool)> = Vec::new();
+    if let Some(hit) = stalcraft_trade::name_rec::recognize_row(img, name_rect) {
+        note(&format!("name {:.2} {:?}", hit.conf, hit.text));
+        recs.push((hit.text, hit.conf, false));
+    }
+    let plate = geom::rgb_plate(img, name_rect, 48);
+    let clahe = geom::clahe_plate(&plate);
+    if let Some(hit) = stalcraft_trade::name_rec::recognize_plate(&clahe) {
+        note(&format!("clahe {:.2} {:?}", hit.conf, hit.text));
+        recs.push((hit.text, hit.conf, false));
+    }
+    // PP-OCR stays in the vote: on this UI it still closes names the compact
+    // rec misses. Catalog snap, not raw confidence, picks the winner.
+    for plate in [plate, geom::ocr_plate(img, name_rect, 48)] {
+        if let PlateRead::Hit(hit) = recognize_plate_scored(&plate) {
+            if !hit.text.trim().is_empty() {
+                note(&format!("ppocr {:.2} {:?}", hit.conf, hit.text.trim()));
+                recs.push((strip_trailing_qty_mark(&hit.text), hit.conf, true));
             }
         }
     }
-    let strong_hit = |cands: &[(String, f32)]| -> bool {
-        catalog.is_some_and(|cat| {
-            cands.iter().any(|(t, c)| {
-                *c >= 0.55 && catalog_hit(t, cat) && name_richness(t, Some(cat)) >= 8_000
-            })
-        })
-    };
+    if recs.is_empty() {
+        return qty.map(|q| format!("x {q}")).unwrap_or_default();
+    }
 
-    let mut missing = false;
-    'soft: {
-        for &h in soft_heights {
-            if name_rect != rect && nn_pass(img, name_rect, h, false, qty, &mut cands) {
-                missing = true;
-                break 'soft;
-            }
-            if nn_pass(img, rect, h, false, qty, &mut cands) {
-                missing = true;
-                break 'soft;
-            }
-            if strong_hit(&cands) {
-                break 'soft;
-            }
-        }
-    }
-    if !missing && !strong_hit(&cands) {
-        'hard: {
-            for &h in hard_heights {
-                if name_rect != rect && nn_pass(img, name_rect, h, true, qty, &mut cands) {
-                    missing = true;
-                    break 'hard;
-                }
-                if nn_pass(img, rect, h, true, qty, &mut cands) {
-                    missing = true;
-                    break 'hard;
-                }
-                if strong_hit(&cands) {
-                    break 'hard;
-                }
-            }
-        }
-    }
-    if missing {
-        return String::new();
-    }
-    if cands.is_empty() {
-        return if let Some(qty) = qty {
-            format!("x {qty}")
-        } else {
-            String::new()
-        };
-    }
-    let mut best = cands
+    let mut best = recs
         .iter()
-        .max_by(|(a, ca), (b, cb)| {
-            name_richness(a, catalog)
-                .cmp(&name_richness(b, catalog))
-                .then_with(|| ca.partial_cmp(cb).unwrap_or(std::cmp::Ordering::Equal))
-        })
-        .map(|(t, _)| t.clone())
+        .max_by(|(_, a, _), (_, b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(t, _, _)| t.clone())
         .unwrap_or_default();
-    let cand_texts: Vec<String> = cands.iter().map(|(t, _)| t.clone()).collect();
-    // Optional WinOCR English splice for Latin codes when the catalog misses.
     if let Some(cat) = catalog {
-        let latin_like = best.chars().any(|c| c.is_ascii_alphanumeric())
-            || best.split_whitespace().count() <= 2
-            || rect.w < 100;
-        if !catalog_hit(&best, cat) && latin_like {
-            let mut en: Vec<String> = Vec::new();
-            for (src, target_h) in [(name_rect, 96u32), (rect, 110u32)] {
-                if src.w < 24 {
-                    continue;
-                }
-                let plate = geom::crop_ink(&geom::scaled_plate(img, src, target_h, true))
-                    .unwrap_or_else(|| geom::scaled_plate(img, src, target_h, true));
-                if let Some(png) = encode_png(&pad_plate(&plate)) {
-                    if let Some(text) = ocr::recognize_en(&png) {
-                        if !text.trim().is_empty() {
-                            note(&format!("en{target_h} {:?}", text.trim()));
-                            en.push(text);
-                        }
-                    }
-                }
+        let snapped: Vec<(String, f32, bool)> = recs
+            .iter()
+            .filter_map(|(text, conf, ppocr)| {
+                snap_unique(cat, text, aliases, overrides).map(|canon| (canon, *conf, *ppocr))
+            })
+            .collect();
+        let pick = |rows: &[(String, f32, bool)]| {
+            rows.iter()
+                .max_by(|a, b| {
+                    a.2.cmp(&b.2)
+                        .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                })
+                .map(|(canon, _, _)| canon.clone())
+        };
+        // Compact rec still misses most live rows and can snap a neighbour
+        // («Люди Зоны» → another catalog id). PP-OCR catalog hits win; compact
+        // snaps are used only when PP-OCR produced no text at all.
+        let ppocr_snaps: Vec<(String, f32, bool)> =
+            snapped.iter().filter(|row| row.2).cloned().collect();
+        let ppocr_seen = recs.iter().any(|(_, _, ppocr)| *ppocr);
+        if let Some(canon) = pick(&ppocr_snaps) {
+            best = canon;
+        } else if !ppocr_seen {
+            if let Some(canon) = pick(&snapped) {
+                best = canon;
+            } else if let Some(canon) = snap_unique(cat, &best, aliases, overrides) {
+                best = canon;
             }
-            let mut pool: Vec<String> = Vec::new();
-            for e in &en {
-                pool.push(e.clone());
-                for r in cand_texts.iter().take(2) {
-                    pool.extend(splice_words(r, e));
-                }
-            }
-            pool.sort();
-            pool.dedup();
-            pool.truncate(64);
-            if let Some(alt) = pool.into_iter().max_by_key(|s| name_richness(s, catalog)) {
-                if name_richness(&alt, catalog) > name_richness(&best, catalog) {
-                    best = alt;
-                }
-            }
+        } else if let Some(pp) = recs
+            .iter()
+            .filter(|(_, _, ppocr)| *ppocr)
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            best = pp.0.clone();
         }
-    }
-    if let Some(cat) = catalog {
-        if !catalog_hit(&best, cat) && rect.w < 100 {
-            if let Some(code) = recover_short_code(&cand_texts, cat) {
+        // Ambiguous snap: keep the raw read so the overlay can mark unread.
+        // Never replace it with a neighbouring catalog item.
+        if !catalog_hit(&best, cat, aliases, overrides) && rect.w < 100 {
+            let texts: Vec<String> = recs.iter().map(|(t, _, _)| t.clone()).collect();
+            if let Some(code) = recover_short_code(&texts, cat, aliases, overrides) {
                 note(&format!("code {code:?}"));
                 best = code;
             }
         }
     }
-    // Neural digits only fill gaps — never override same-length glyph qty.
-    if qty.is_none() {
-        if let Some(ocr_q) = cand_texts.iter().filter_map(|c| trailing_qty_digits(c)).max() {
-            note(&format!("nn-qty {ocr_q}"));
-            qty = Some(ocr_q);
-        }
-    }
     if parse::looks_like_junk(&best) {
         note(&format!("junk {best:?}"));
-        return if let Some(qty) = qty {
-            format!("x {qty}")
-        } else {
-            String::new()
-        };
+        return qty.map(|q| format!("x {q}")).unwrap_or_default();
     }
     finalize_line(&best, qty)
+}
+
+fn snap_unique(
+    cat: &stalcraft_trade::catalog::Catalog,
+    raw: &str,
+    aliases: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, i64>,
+) -> Option<String> {
+    let parsed = parse::parse_line(raw);
+    let name = if parsed.skip.is_some() {
+        raw
+    } else {
+        parsed.name.as_str()
+    };
+    match cat.resolve_priced(name, 1, parsed.rank, aliases, overrides).2 {
+        stalcraft_trade::catalog::MatchKind::One { id, .. } => {
+            cat.get(&id).map(|it| it.name.clone())
+        }
+        _ => None,
+    }
 }
 
 /// Rebuild a clean «Name (Rank) x N» line. Glyph qty always wins over neural digits
@@ -973,14 +920,19 @@ fn is_qty_mark_char(c: char) -> bool {
     matches!(c, 'x' | 'X' | 'х' | 'Х' | '×' | '*' | '✕')
 }
 
-fn catalog_hit(raw: &str, cat: &stalcraft_trade::catalog::Catalog) -> bool {
+fn catalog_hit(
+    raw: &str,
+    cat: &stalcraft_trade::catalog::Catalog,
+    aliases: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, i64>,
+) -> bool {
     let parsed = parse::parse_line(raw);
     if parsed.skip.is_some() {
         return false;
     }
-    let empty = std::collections::BTreeMap::new();
     matches!(
-        cat.resolve(&parsed.name, parsed.qty, parsed.rank, &empty).2,
+        cat.resolve_priced(&parsed.name, parsed.qty, parsed.rank, aliases, overrides)
+            .2,
         stalcraft_trade::catalog::MatchKind::One { .. }
     )
 }
@@ -988,8 +940,12 @@ fn catalog_hit(raw: &str, cat: &stalcraft_trade::catalog::Catalog) -> bool {
 /// Same word count in both reads: try every Russian/English choice per word.
 /// Short Latin codes («HK417») are mangled by the Russian OCR; rebuild them
 /// from a letter prefix plus a digit run found across the candidates.
-fn recover_short_code(cands: &[String], cat: &stalcraft_trade::catalog::Catalog) -> Option<String> {
-    let empty = std::collections::BTreeMap::new();
+fn recover_short_code(
+    cands: &[String],
+    cat: &stalcraft_trade::catalog::Catalog,
+    aliases: &BTreeMap<String, String>,
+    overrides: &BTreeMap<String, i64>,
+) -> Option<String> {
     let mut digits: Vec<String> = Vec::new();
     for c in cands {
         let mut run = String::new();
@@ -1031,7 +987,7 @@ fn recover_short_code(cands: &[String], cat: &stalcraft_trade::catalog::Catalog)
         for d in &digits {
             let guess = format!("{pre}{d}");
             if let stalcraft_trade::catalog::MatchKind::One { id, .. } =
-                cat.resolve(&guess, 1, None, &empty).2
+                cat.resolve_priced(&guess, 1, None, aliases, overrides).2
             {
                 return Some(
                     cat.get(&id)
@@ -1080,8 +1036,12 @@ fn name_richness(s: &str, catalog: Option<&stalcraft_trade::catalog::Catalog>) -
         .count();
     let mut score = letters * 10 + words * 40 + cyr * 3;
     if let Some(cat) = catalog {
-        let empty = std::collections::BTreeMap::new();
-        match cat.resolve(&parsed.name, parsed.qty, parsed.rank, &empty).2 {
+        let empty_s = BTreeMap::new();
+        let empty_p = BTreeMap::new();
+        match cat
+            .resolve_priced(&parsed.name, parsed.qty, parsed.rank, &empty_s, &empty_p)
+            .2
+        {
             stalcraft_trade::catalog::MatchKind::One { .. } => score += 8_000,
             stalcraft_trade::catalog::MatchKind::Many { .. } => score += 2_000,
             stalcraft_trade::catalog::MatchKind::None => {}

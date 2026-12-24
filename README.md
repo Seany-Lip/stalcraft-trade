@@ -23,15 +23,18 @@ Windows-оверлей для окна **«Обмен между игрокам�
 
 ---
 
-## OCR (v2.2)
+## OCR (v3.0)
 
-Имена читает **локальная нейросеть** (Cyrillic **PP-OCRv6 medium** на ONNX, ~60 MB). Языковой пакет Windows **ru-RU больше не нужен**.
+Строки списка ищет детектор полосы, количество читается только после маркера `x`, имена — доменный recognizer плюс PP-OCR, затем жёсткий snap к каталогу. Если snap неоднозначный, строка остаётся непрочитанной, соседний предмет не подставляется.
 
-Количество `x N` читается отдельно по шаблонам глифов игрового шрифта (нейронка qty не перебивает).
+«Большой подарок» больше не схлопывается в «Большой ящик с подарками». Если на предмет задана своя цена, при близких вариантах выбирается именно это имя.
+
+Свои цены: Ctrl+Shift+P. Языковой пакет Windows **ru-RU** не нужен.
 
 В zip уже лежат:
 
-- `models/cyrillic_PP-OCRv6_medium_rec.onnx` + `cyrillic_PP-OCRv5_mobile_rec.onnx` + `ppocr_keys.txt` (dual: лучший conf)
+- `models/cyrillic_PP-OCRv6_medium_rec.onnx` + `cyrillic_PP-OCRv5_mobile_rec.onnx` + `ppocr_keys.txt`
+- `models/name_rec.bin` + `name_rec_keys.txt`, `digit_cnn.bin`
 - `runtime/onnxruntime.dll`
 
 Если статус «Нет модели OCR» — архив распакован не полностью (нет `models/` или `runtime/` рядом с exe).
@@ -111,7 +114,7 @@ https://github.com/Seany-Lip/stalcraft-trade/issues/new
 
 1. что делал и что ожидал;
 2. что вышло вместо этого;
-3. версия — тег релиза с GitHub (например `v2.3.0`).
+3. версия — тег релиза с GitHub (например `v3.0.0`).
 
 И приложи, чем можешь:
 

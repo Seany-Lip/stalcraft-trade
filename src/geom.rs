@@ -432,13 +432,104 @@ fn crop_ink_at(plate: &Plate, dark_lt: u8) -> Option<Plate> {
     })
 }
 
-/// Soft plate for neural OCR: wider pad, percentile stretch, no hard binary crop.
-/// Keeps gray strokes that `crop_ink` would discard.
+/// Soft plate for neural OCR: wider pad, percentile stretch, polarity-adaptive.
+/// Dark backdrops invert to black-on-white; light backdrops stay dark-on-light.
 pub fn ocr_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
     // 8px: keep digit tops / descenders («д», «р», «й») off the plate edge.
     let rect = clamp_rect(img, rect.inflate(8));
-    // Soft stretch + invert to black-on-white; no crop_ink (margin already wide).
-    stretch_plate_inner(img, rect, target_h, true)
+    stretch_plate_inner(img, rect, target_h, dark_backdrop(img, rect))
+}
+
+/// Natural RGB crop for domain-tuned recognizers. No stretch, invert, or binary mask.
+pub fn rgb_plate(img: RgbImage<'_>, rect: Rect, target_h: u32) -> Plate {
+    let rect = clamp_rect(img, rect.inflate(6));
+    plate_from(img, rect, target_h as f32, false)
+}
+
+/// Local unsharp mask of a crop. Used as a rescue on blur / gray fog.
+pub fn unsharp_crop(img: RgbImage<'_>, rect: Rect) -> (u32, u32, Vec<u8>) {
+    let rect = clamp_rect(img, rect);
+    let w = rect.w.max(1) as u32;
+    let h = rect.h.max(1) as u32;
+    let mut data = vec![0u8; (w * h * 3) as usize];
+    for y in 0..rect.h {
+        for x in 0..rect.w {
+            let p = img.pixel(rect.x + x, rect.y + y);
+            let mut acc = [0f32; 3];
+            let mut n = 0f32;
+            for oy in -2..=2 {
+                for ox in -2..=2 {
+                    let q = img.pixel(rect.x + x + ox, rect.y + y + oy);
+                    acc[0] += q[0] as f32;
+                    acc[1] += q[1] as f32;
+                    acc[2] += q[2] as f32;
+                    n += 1.0;
+                }
+            }
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            for c in 0..3 {
+                let sharp = p[c] as f32 + 1.35 * (p[c] as f32 - acc[c] / n);
+                data[i + c] = sharp.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    (w, h, data)
+}
+
+/// Mild CLAHE-style contrast stretch on a natural RGB plate, second name pass.
+pub fn clahe_plate(plate: &Plate) -> Plate {
+    let mut gray = vec![0u8; (plate.width * plate.height) as usize];
+    for i in 0..gray.len() {
+        let p = i * 4;
+        gray[i] = ((plate.rgba[p] as u16 * 3 + plate.rgba[p + 1] as u16 * 6 + plate.rgba[p + 2] as u16) / 10)
+            as u8;
+    }
+    let mut sorted = gray.clone();
+    sorted.sort_unstable();
+    let n = sorted.len().max(1);
+    let lo = sorted[n * 4 / 100];
+    let hi = sorted[n * 96 / 100].max(lo.saturating_add(8));
+    let span = (hi - lo) as f32;
+    let mut rgba = plate.rgba.clone();
+    for i in 0..gray.len() {
+        let v = (((gray[i].saturating_sub(lo) as f32) / span) * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let p = i * 4;
+        rgba[p] = v;
+        rgba[p + 1] = v;
+        rgba[p + 2] = v;
+        rgba[p + 3] = 255;
+    }
+    Plate {
+        width: plate.width,
+        height: plate.height,
+        rgba,
+    }
+}
+
+pub fn dark_backdrop(img: RgbImage<'_>, rect: Rect) -> bool {
+    if rect.w < 2 || rect.h < 2 {
+        return true;
+    }
+    let mut sum = 0f32;
+    let mut n = 0f32;
+    let y0 = rect.y;
+    let y1 = rect.bottom();
+    let x0 = rect.x;
+    let x1 = rect.right();
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let p = img.pixel(x, y);
+            sum += luma(p[0], p[1], p[2]);
+            n += 1.0;
+            x += 2;
+        }
+        y += 2;
+    }
+    (sum / n.max(1.0)) < 118.0
 }
 
 /// Grayscale + percentile stretch + upscale. Rescue path when hard binary ink
@@ -479,7 +570,7 @@ fn stretch_plate_inner(img: RgbImage<'_>, rect: Rect, target_h: u32, invert: boo
     let mut rgba = vec![255u8; (tw * th * 4) as usize];
     for i in 0..gray.len() {
         let v = ((gray[i].saturating_sub(lo) as f32 / span) * 255.0).round().clamp(0.0, 255.0) as u8;
-        // Invert → black ink on white (WinOCR / glyph plates). Neural path keeps stretch as-is.
+        // Invert dark-backdrop plates to black ink on white. Light backdrops stay as-is.
         let ink = if invert { 255u8.saturating_sub(v) } else { v };
         let o = i * 4;
         rgba[o] = ink;
@@ -495,7 +586,7 @@ fn stretch_plate_inner(img: RgbImage<'_>, rect: Rect, target_h: u32, invert: boo
 }
 
 impl Rect {
-    fn inflate(self, pad: i32) -> Self {
+    pub fn inflate(self, pad: i32) -> Self {
         Self {
             x: self.x - pad,
             y: self.y - pad,
@@ -628,7 +719,8 @@ fn pixel_is_text(img: RgbImage<'_>, x: i32, y: i32) -> bool {
 }
 
 /// Glyphs for the OCR plate. Redness keeps the stroke and drops the brown halo,
-/// so letters stay separate. Light gray is the weight line, "Кисель" and "x N".
+/// so letters stay separate. Dual polarity: gray qty is light on dark worlds
+/// and dark on white/gray worlds.
 fn pixel_is_glyph(img: RgbImage<'_>, x: i32, y: i32) -> bool {
     let p = img.pixel(x, y);
     let ch = p[0].max(p[1]).max(p[2]) as i16 - p[0].min(p[1]).min(p[2]) as i16;
@@ -638,7 +730,14 @@ fn pixel_is_glyph(img: RgbImage<'_>, x: i32, y: i32) -> bool {
     // "x 100" / gift quantities are gray. On ultrawide / TV captures the stroke
     // can sit near luma 96–120; keep a soft floor so we don't drop the mark.
     let light = lu > 96.0 && ch < 52 && redness < 34;
-    red || light
+    if red || light {
+        return true;
+    }
+    // Dark gray qty on a bright world: only when the neighbour is clearly lighter.
+    let n = img.pixel((x + 3).min(img.w as i32 - 1), y);
+    let lu2 = luma(n[0], n[1], n[2]);
+    let dark_on_light = lu < 110.0 && lu2 > lu + 18.0 && ch < 52 && redness < 34;
+    dark_on_light
 }
 
 fn is_ui_gray(r: u8, g: u8, b: u8) -> bool {
@@ -712,7 +811,7 @@ pub fn find_trade(img: RgbImage<'_>) -> Option<TradeLayout> {
         let mut y = y0;
         while y < y1 {
             let p = img.pixel(x, y);
-            if is_ui_gray_wide(p[0], p[1], p[2]) {
+            if is_ui_gray_wide(p[0], p[1], p[2]) && ui_flat(img, x, y) {
                 g += 1;
             }
             n += 1;
@@ -740,7 +839,7 @@ pub fn find_trade(img: RgbImage<'_>) -> Option<TradeLayout> {
     let mut miss = 0;
     for y in 0..h {
         let p = img.pixel(cx, y);
-        if is_ui_gray_wide(p[0], p[1], p[2]) {
+        if is_ui_gray_wide(p[0], p[1], p[2]) && ui_flat(img, cx, y) {
             if a < 0 {
                 a = y;
             }
@@ -784,12 +883,23 @@ pub fn find_trade(img: RgbImage<'_>) -> Option<TradeLayout> {
 fn is_ui_gray_wide(r: u8, g: u8, b: u8) -> bool {
     let ch = r.max(g).max(b) as i16 - r.min(g).min(b) as i16;
     let lu = luma(r, g, b);
+    // Keep the classic UI band. Expanding into 90–210 made light worlds look
+    // like the trade panel and destroyed find_trade.
     ch <= 16 && (14.0..=90.0).contains(&lu)
 }
 
+/// Trade chrome is a flat fill. A gray world (fog, concrete, snow) still has texture.
+fn ui_flat(img: RgbImage<'_>, x: i32, y: i32) -> bool {
+    let p = img.pixel(x, y);
+    let r = img.pixel((x + 3).min(img.w as i32 - 1), y);
+    let d = img.pixel(x, (y + 3).min(img.h as i32 - 1));
+    let lp = luma(p[0], p[1], p[2]);
+    (lp - luma(r[0], r[1], r[2])).abs() < 10.0 && (lp - luma(d[0], d[1], d[2])).abs() < 10.0
+}
+
 /// Local-contrast text mask: a pixel is ink when its color stands out from the
-/// blurred surroundings and it is not darker than them. Works for every rank
-/// color (gray, green, blue, violet, red, gold) on the brown/gray backdrop.
+/// blurred surroundings. Dual polarity — light glyphs on a dark world and dark
+/// glyphs on a white/gray world both count. Rank colors stay in via chroma.
 pub struct InkMask {
     pub rect: Rect,
     pub ink: Vec<bool>,
@@ -849,11 +959,16 @@ pub fn ink_mask(img: RgbImage<'_>, rect: Rect) -> InkMask {
             let lm = luma(m[0] as u8, m[1] as u8, m[2] as u8);
             let pc = p[0].max(p[1]).max(p[2]) as i16 - p[0].min(p[1]).min(p[2]) as i16;
             let brighter = lp >= lm - 10.0;
-            // Colored names over a bright backdrop are darker than it.
-            let tinted_on_light = lm > 100.0 && pc > 62 && d > 56.0;
-            // Soft floor (44): dim gift-name strokes on TV/ultrawide were dropping
-            // out of the binary OCR plate entirely → WinOCR saw a blank row.
-            if d > 44.0 && (brighter || tinted_on_light) {
+            let darker = lp <= lm + 10.0;
+            let tinted_on_light = lm > 100.0 && pc > 52 && d > 48.0;
+            let ink_here = if lm >= 118.0 {
+                // Light / gray / white world: glyphs are darker than the backdrop.
+                d > 36.0 && (darker || tinted_on_light)
+            } else {
+                // Classic brown/gray trade list: glyphs are brighter than the backdrop.
+                d > 44.0 && (brighter || tinted_on_light)
+            };
+            if ink_here {
                 ink[(ly * rect.w + lx) as usize] = true;
             }
         }
