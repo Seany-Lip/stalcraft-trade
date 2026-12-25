@@ -234,17 +234,31 @@ impl Catalog {
         rank: Option<Rank>,
         aliases: &std::collections::BTreeMap<String, String>,
     ) -> (String, u32, MatchKind) {
+        self.resolve_priced(name, qty, rank, aliases, &std::collections::BTreeMap::new())
+    }
+
+    /// Same as [`resolve`], but items with a custom price win when the OCR
+    /// line is a plausible match. A priced «Большой подарок» beats a crate.
+    pub fn resolve_priced(
+        &self,
+        name: &str,
+        qty: u32,
+        rank: Option<Rank>,
+        aliases: &std::collections::BTreeMap<String, String>,
+        overrides: &std::collections::BTreeMap<String, i64>,
+    ) -> (String, u32, MatchKind) {
         let key = parse::normalize(name);
         if let Some(id) = aliases.get(&key) {
             if self.by_id.contains_key(id) {
                 return (name.to_string(), qty, MatchKind::One { id: id.clone(), rank_ok: true });
             }
         }
-        let direct = self.match_name(&key, rank);
+        let direct = self.prefer_priced(&key, self.match_name(&key, rank), overrides);
         if qty == 1 {
             if let Some((shorter, q)) = parse::split_trailing_qty(name) {
                 let short_key = parse::normalize(&shorter);
-                let shortened = self.match_name(&short_key, rank);
+                let shortened =
+                    self.prefer_priced(&short_key, self.match_name(&short_key, rank), overrides);
                 let short_exact = self.by_norm.contains_key(&short_key);
                 let direct_exact = self.by_norm.contains_key(&key);
                 if (short_exact && !direct_exact) || better(&shortened, &direct) {
@@ -253,6 +267,77 @@ impl Catalog {
             }
         }
         (name.to_string(), qty, direct)
+    }
+
+    fn prefer_priced(
+        &self,
+        key: &str,
+        hit: MatchKind,
+        overrides: &std::collections::BTreeMap<String, i64>,
+    ) -> MatchKind {
+        if overrides.is_empty() || key.is_empty() {
+            return hit;
+        }
+        if let MatchKind::One { ref id, .. } = hit {
+            if overrides.contains_key(id) {
+                return hit;
+            }
+        }
+        let mut best: Option<(String, f32)> = None;
+        for id in overrides.keys() {
+            let Some(item) = self.get(id) else { continue };
+            if gift_container(&item.norm) && !gift_container(key) {
+                continue;
+            }
+            let mut score = similarity(key, &item.norm);
+            if !gift_container(key)
+                && plain_gift(&item.norm)
+                && gift_size_stem(key).is_some_and(|s| gift_stem_matches(&item.norm, s))
+            {
+                score = score.max(0.90);
+            }
+            if score < 0.80 {
+                continue;
+            }
+            if best.as_ref().map(|(_, s)| score > *s + 0.01).unwrap_or(true) {
+                best = Some((id.clone(), score));
+            }
+        }
+        let Some((id, score)) = best else {
+            return hit;
+        };
+        match &hit {
+            MatchKind::One { id: cur, .. } => {
+                let cur_score = self
+                    .get(cur)
+                    .map(|it| similarity(key, &it.norm))
+                    .unwrap_or(0.0);
+                let crate_instead_of_gift = self
+                    .get(cur)
+                    .is_some_and(|it| gift_container(&it.norm) && !gift_container(key));
+                // A clear unpriced hit stays. Priced names win only ties / near-ties.
+                let near_tie = score + 0.015 >= cur_score && cur_score < 0.97;
+                if crate_instead_of_gift || (near_tie && score + 0.02 >= cur_score) {
+                    MatchKind::One {
+                        id,
+                        rank_ok: true,
+                    }
+                } else {
+                    hit
+                }
+            }
+            MatchKind::Many { ids } if ids.iter().any(|x| x == &id) || score >= 0.86 => {
+                MatchKind::One {
+                    id,
+                    rank_ok: true,
+                }
+            }
+            MatchKind::None if score >= 0.86 => MatchKind::One {
+                id,
+                rank_ok: true,
+            },
+            _ => hit,
+        }
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<usize> {
@@ -503,22 +588,25 @@ fn gift_size_pick(cat: &Catalog, key: &str, scored: &[(usize, f32)]) -> Option<M
     let Some(want) = gift_size_stem(key) else {
         return None;
     };
+    let want_container = gift_container(key);
     let mut hits = Vec::new();
     for (i, score) in scored {
         let name = &cat.items[*i].norm;
-        if !name.contains("подар") {
+        if !gift_name_ok(name, want_container) {
             continue;
         }
         if gift_stem_matches(name, want) {
-            hits.push((*i, *score + 0.02)); // slight bias to size-agreeing hit
+            let bias = if plain_gift(name) { 0.08 } else { 0.02 };
+            hits.push((*i, *score + bias));
         }
     }
     if hits.is_empty() {
         // Adjective in the OCR string → only keep catalog gifts with it,
         // even if fuzzy score preferred a sibling size.
         for (i, item) in cat.items.iter().enumerate() {
-            if item.norm.contains("подар") && gift_stem_matches(&item.norm, want) {
-                hits.push((i, 1.0));
+            if gift_name_ok(&item.norm, want_container) && gift_stem_matches(&item.norm, want) {
+                let score = if plain_gift(&item.norm) { 1.1 } else { 1.0 };
+                hits.push((i, score));
             }
         }
     }
@@ -527,6 +615,30 @@ fn gift_size_pick(cat: &Catalog, key: &str, scored: &[(usize, f32)]) -> Option<M
     }
     hits.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     Some(narrow(cat, &[hits[0].0], None, false))
+}
+
+fn gift_container(name: &str) -> bool {
+    name.contains("ящик")
+        || name.contains("ящн")
+        || name.contains("яшик")
+        || name.contains("мешок")
+        || name.contains("мешк")
+}
+
+fn plain_gift(name: &str) -> bool {
+    name.contains("подар") && !gift_container(name) && !name.contains("набор") && !name.contains("скин")
+        && !name.contains("стикер") && !name.contains("паттерн")
+}
+
+fn gift_name_ok(name: &str, want_container: bool) -> bool {
+    if !name.contains("подар") {
+        return false;
+    }
+    if want_container {
+        gift_container(name)
+    } else {
+        plain_gift(name)
+    }
 }
 
 fn gift_stem_matches(name: &str, want: &str) -> bool {
@@ -793,7 +905,10 @@ mod tests {
             {"id":"5d61baiZ","name":{"ru":"Большой подарок"},"color":"DEFAULT"},
             {"id":"IdroEtY1","name":{"ru":"Обычный подарок"},"color":"DEFAULT"},
             {"id":"TiMWJOSf","name":{"ru":"Скромный подарок"},"color":"DEFAULT"},
-            {"id":"X3cL3eHN","name":{"ru":"Маленький подарок"},"color":"DEFAULT"}
+            {"id":"X3cL3eHN","name":{"ru":"Маленький подарок"},"color":"DEFAULT"},
+            {"id":"tzSwN10T","name":{"ru":"Большой ящик с подарками"},"color":"DEFAULT"},
+            {"id":"Aeiim3hm","name":{"ru":"Огромный ящик с подарками"},"color":"DEFAULT"},
+            {"id":"wzLB3Q3Z","name":{"ru":"Маленький ящик с подарками"},"color":"DEFAULT"}
         ]"#;
         let cat = Catalog::from_listing_json(json.as_bytes()).unwrap();
         let aliases = BTreeMap::new();
@@ -822,11 +937,21 @@ mod tests {
             ("Скро подарок x 5", "TiMWJOSf"),
             ("Обыч подарок", "IdroEtY1"),
             ("Большойподарок", "5d61baiZ"),
+            ("Большой подарок", "5d61baiZ"),
+            ("Огромный подарок", "AeEpXAZ4"),
         ];
         for (name, id) in cases {
             let (_n, _, hit) = cat.resolve(name, 1, None, &aliases);
             assert_eq!(hit, MatchKind::One { id: id.into(), rank_ok: true }, "{name} => {hit:?}");
         }
+        let (_n, _, hit) = cat.resolve("Большой ящик с подарками", 1, None, &aliases);
+        assert_eq!(hit, MatchKind::One { id: "tzSwN10T".into(), rank_ok: true });
+        let mut overrides = BTreeMap::new();
+        overrides.insert("5d61baiZ".into(), 1500);
+        let (_n, _, hit) = cat.resolve_priced("Большой подарок", 1, None, &aliases, &overrides);
+        assert_eq!(hit, MatchKind::One { id: "5d61baiZ".into(), rank_ok: true });
+        let (_n, _, hit) = cat.resolve_priced("Большой псдарок", 1, None, &aliases, &overrides);
+        assert_eq!(hit, MatchKind::One { id: "5d61baiZ".into(), rank_ok: true });
     }
 
     #[test]
@@ -854,6 +979,45 @@ mod tests {
             println!("{raw} => parsed={:?} qty={qty} hit={hit:?} resolved={name}", line.name);
             assert!(matches!(hit, MatchKind::One { .. }), "{raw} => {hit:?}");
         }
+        let cases = [
+            ("Большой подарок", "5d61baiZ"),
+            ("Огромный подарок", "AeEpXAZ4"),
+            ("Маленький подарок", "X3cL3eHN"),
+            ("Обычный подарок", "IdroEtY1"),
+            ("Скромный подарок", "TiMWJOSf"),
+            ("Большой ящик с подарками", "tzSwN10T"),
+            ("Огромный ящик с подарками", "Aeiim3hm"),
+        ];
+        for (name, id) in cases {
+            let (_, _, hit) = cat.resolve(name, 1, None, &aliases);
+            assert_eq!(hit, MatchKind::One { id: id.into(), rank_ok: true }, "{name} => {hit:?}");
+        }
+        let mut overrides = BTreeMap::new();
+        overrides.insert("5d61baiZ".into(), 2200);
+        let (_, _, hit) = cat.resolve_priced("Большой псдарок", 1, None, &aliases, &overrides);
+        assert_eq!(hit, MatchKind::One { id: "5d61baiZ".into(), rank_ok: true });
+        // Priced gift must not steal a crate row.
+        let (_, _, hit) = cat.resolve_priced("Большой ящик с подарками", 1, None, &aliases, &overrides);
+        assert_eq!(hit, MatchKind::One { id: "tzSwN10T".into(), rank_ok: true });
+        // A priced sibling must not steal a clear unpriced kit row.
+        let mut kit_price = BTreeMap::new();
+        kit_price.insert("uJj59xnV".into(), 9000);
+        let (_, _, hit) = cat.resolve_priced(
+            "Набор компонентов брони (Мастер)",
+            1,
+            None,
+            &aliases,
+            &kit_price,
+        );
+        assert_eq!(hit, MatchKind::One { id: "jRe3XTrk".into(), rank_ok: true });
+        let (_, _, hit) = cat.resolve_priced(
+            "Компонент брони (Мастер)",
+            1,
+            None,
+            &aliases,
+            &kit_price,
+        );
+        assert_eq!(hit, MatchKind::One { id: "nVcwpSEJ".into(), rank_ok: true });
     }
 
     #[test]

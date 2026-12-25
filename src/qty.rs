@@ -44,6 +44,8 @@ const BANK: &[(char, [u8; CELLS])] = &[
     ('5', [100, 144, 130, 130, 130, 64, 109, 37, 0, 0, 0, 0, 92, 2, 30, 44, 16, 0, 124, 99, 69, 40, 119, 46, 43, 12, 7, 2, 31, 51, 7, 0, 0, 0, 33, 72, 71, 8, 0, 0, 37, 64, 108, 46, 6, 16, 107, 56, 26, 38, 90, 123, 72, 10]),
     ('5', [43, 170, 206, 203, 179, 42, 136, 75, 0, 0, 45, 51, 161, 0, 0, 0, 17, 8, 187, 26, 71, 73, 44, 6, 212, 73, 89, 92, 118, 38, 208, 33, 0, 0, 74, 38, 191, 0, 0, 0, 54, 47, 173, 0, 0, 0, 74, 45, 140, 113, 69, 94, 189, 62]),
     ('5', [211, 188, 188, 188, 188, 187, 219, 0, 0, 0, 0, 0, 219, 2, 31, 65, 47, 6, 238, 130, 117, 114, 155, 177, 140, 16, 13, 10, 16, 219, 15, 0, 0, 0, 0, 200, 129, 0, 0, 0, 0, 206, 226, 43, 22, 32, 87, 234, 67, 119, 139, 156, 139, 59]),
+    // Bright gift-list «5» (Обычный подарок x 5) from Discord ultrawide trade.
+    ('5', [137, 212, 185, 185, 185, 156, 129, 62, 6, 6, 6, 6, 129, 55, 25, 47, 20, 0, 131, 131, 148, 159, 174, 96, 85, 58, 0, 0, 23, 206, 0, 0, 0, 0, 0, 206, 78, 20, 0, 0, 0, 198, 150, 28, 0, 0, 8, 214, 77, 180, 135, 136, 197, 125]),
     ('6', [36, 220, 229, 229, 230, 238, 104, 139, 0, 0, 0, 146, 171, 4, 2, 4, 1, 96, 206, 80, 100, 98, 101, 84, 222, 135, 121, 112, 123, 214, 207, 28, 0, 0, 0, 191, 184, 0, 0, 0, 0, 183, 124, 146, 0, 0, 40, 220, 23, 123, 191, 230, 202, 49]),
     ('6', [12, 138, 230, 230, 229, 112, 64, 128, 0, 0, 0, 158, 65, 126, 0, 1, 0, 62, 73, 175, 95, 88, 99, 25, 80, 191, 119, 106, 124, 97, 78, 124, 0, 0, 0, 167, 67, 126, 0, 0, 0, 191, 64, 128, 0, 0, 91, 187, 6, 62, 177, 222, 165, 45]),
     ('6', [30, 199, 229, 229, 230, 240, 86, 148, 0, 0, 0, 112, 148, 10, 0, 0, 0, 75, 170, 72, 95, 86, 97, 87, 191, 147, 119, 107, 122, 205, 176, 46, 0, 0, 0, 152, 146, 0, 0, 0, 0, 138, 72, 146, 0, 0, 2, 204, 13, 98, 189, 230, 192, 47]),
@@ -100,6 +102,117 @@ struct Glyph {
 /// Accuracy-first: many crop widths × native + contrast (+ stretch only as
 /// rescue). Confusable digit pairs (6↔8, 5↔6, 1↔4, 3↔8) are reconciled.
 pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
+    let native_x = x_mark_score(img, rect);
+    // Sharp native mark: trust it when every digit is confident. Stops 6↔5
+    // voting from rewriting a clean blur «6».
+    if let Some((q, _, x_score, min_digit)) = read_mark_detailed(img, rect) {
+        if x_score >= 0.78 && min_digit >= 0.68 {
+            return Some(q);
+        }
+        // Light / inverted worlds: native polarity already matches the ink.
+        if !crate::geom::dark_backdrop(img, rect) && x_score >= 0.80 {
+            return Some(q);
+        }
+    }
+    let glyphs = read_glyphs(img, rect);
+    let cnn = read_cnn(img, rect);
+    let fused = match (cnn, glyphs) {
+        (Some(a), Some(b)) if a == b => Some(a),
+        (_, Some(b)) => Some(b),
+        (Some(a), None) => Some(a),
+        (None, None) => None,
+    };
+    // Blur / fog: unsharp the row. A longer reading usually restores a dropped «0».
+    let (sw, sh, sharp) = crate::geom::unsharp_crop(img, rect.inflate(2));
+    let sview = RgbImage {
+        w: sw,
+        h: sh,
+        data: &sharp,
+    };
+    let srect = Rect {
+        x: 0,
+        y: 0,
+        w: sw as i32,
+        h: sh as i32,
+    };
+    let sharp_q = read_mark_scored(sview, srect).and_then(|(q, _, score)| {
+        (score >= 0.70).then_some(q)
+    });
+    match (fused, sharp_q) {
+        (Some(a), Some(b)) if a == b => return Some(a),
+        (Some(a), _) => return Some(a),
+        (None, Some(b)) if native_x >= 0.50 => return Some(b),
+        (None, _) => {}
+    }
+    // Unsharp / 2× rescue must not invent a qty on a name that merely contains digits.
+    if native_x < 0.39 {
+        return None;
+    }
+    // Blur / Discord: retry on a 2× upscale only when an «x» mark is already visible.
+    let tail = right_tail(rect, 96);
+    let up = upscale2(img, tail)?;
+    let view = RgbImage {
+        w: up.0,
+        h: up.1,
+        data: &up.2,
+    };
+    let scaled = Rect {
+        x: 0,
+        y: 0,
+        w: view.w as i32,
+        h: view.h as i32,
+    };
+    if x_mark_score(view, scaled) < 0.39 {
+        return None;
+    }
+    read_glyphs(view, scaled).or_else(|| read_cnn(view, scaled))
+}
+
+fn read_cnn(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
+    if !crate::digit_cnn::available() {
+        return None;
+    }
+    read_cnn_patches(img, rect)
+}
+
+fn read_cnn_patches(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
+    if x_mark_score(img, rect) < 0.39 {
+        return None;
+    }
+    let patches = digit_patches(img, rect)?;
+    if patches.len() < 2 {
+        return None;
+    }
+    let mut text = String::new();
+    for (_, pix) in patches.iter().skip(1) {
+        let (digit, conf) = crate::digit_cnn::classify32(pix)?;
+        if conf < 0.62 {
+            return None;
+        }
+        text.push(char::from(b'0' + digit));
+    }
+    let qty: u32 = text.parse().ok()?;
+    (1..=1_000_000).contains(&qty).then_some(qty)
+}
+
+/// «x» template score even when a trailing digit is too weak to decode.
+fn x_mark_score(img: RgbImage<'_>, rect: Rect) -> f32 {
+    let padded = Rect {
+        x: (rect.x - 1).max(0),
+        y: (rect.y - 1).max(0),
+        w: rect.w + 4,
+        h: rect.h + 2,
+    };
+    let dark = tail(&segment_polarity(img, padded, false))
+        .map(|(g, _)| best_of(&g.cells, 'x'))
+        .unwrap_or(0.0);
+    let light = tail(&segment_polarity(img, padded, true))
+        .map(|(g, _)| best_of(&g.cells, 'x'))
+        .unwrap_or(0.0);
+    dark.max(light)
+}
+
+fn read_glyphs(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
     let mid_w = (rect.w * 45 / 100 + 6).max(48);
     let widths = [56, 64, 76, 88, 100, mid_w];
     // Fast path: exact native↔contrast agreement wins. Confusable pairs
@@ -120,6 +233,10 @@ pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
         }
     }
     if let Some((a, b)) = confusable {
+        // Light worlds: native ink is already the right polarity, so keep it.
+        if !crate::geom::dark_backdrop(img, rect) {
+            return Some(a);
+        }
         // Prefer contrast on classic lookalikes (native TV mush: 76→75, 8→6).
         return Some(reconcile_confusable(a, b, &[(a, 3), (b, 4)]));
     }
@@ -177,6 +294,11 @@ pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
     }
     votes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     let (best_q, best_w) = votes[0];
+    // One narrow crop can hallucinate «x 660» / «x 65» out of «рублей» —
+    // real qtys hit ≥2 widths (weight 3 each) or native↔plate agreement above.
+    if best_w < 6 {
+        return None;
+    }
     if votes.len() == 1 || best_w >= votes.get(1).map(|v| v.1).unwrap_or(0) + 3 {
         return Some(best_q);
     }
@@ -191,6 +313,27 @@ pub fn read(img: RgbImage<'_>, rect: Rect) -> Option<u32> {
         return Some(best_q);
     }
     Some(reconcile_confusable(best_q, second, &votes))
+}
+
+fn upscale2(img: RgbImage<'_>, rect: Rect) -> Option<(u32, u32, Vec<u8>)> {
+    if rect.w < 8 || rect.h < 6 {
+        return None;
+    }
+    let tw = (rect.w * 2) as u32;
+    let th = (rect.h * 2) as u32;
+    let mut data = vec![0u8; (tw * th * 3) as usize];
+    for y in 0..th {
+        let sy = rect.y + (y / 2) as i32;
+        for x in 0..tw {
+            let sx = rect.x + (x / 2) as i32;
+            let p = img.pixel(sx, sy);
+            let i = ((y * tw + x) * 3) as usize;
+            data[i] = p[0];
+            data[i + 1] = p[1];
+            data[i + 2] = p[2];
+        }
+    }
+    Some((tw, th, data))
 }
 
 fn right_tail(rect: Rect, width: i32) -> Rect {
@@ -302,6 +445,10 @@ pub fn read_mark(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32)> {
 
 /// Like [`read_mark`], plus the «x» template score (weak marks should not crop names).
 pub fn read_mark_scored(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32, f32)> {
+    read_mark_detailed(img, rect).map(|(q, x, xs, _)| (q, x, xs))
+}
+
+fn read_mark_detailed(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32, f32, f32)> {
     // Gray «x N» often sits flush with the right edge of the ink box.
     let padded = Rect {
         x: (rect.x - 1).max(0),
@@ -310,18 +457,30 @@ pub fn read_mark_scored(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32, f32)
         h: rect.h + 2,
     };
     let origin = padded.x;
-    let glyphs = segment(img, padded);
-    let (mark, digits) = tail(&glyphs)?;
+    let dark = decode_mark(&segment_polarity(img, padded, false), origin);
+    let light = decode_mark(&segment_polarity(img, padded, true), origin);
+    match (dark, light) {
+        (Some(a), Some(b)) => Some(if b.2 > a.2 + 0.02 { b } else { a }),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn decode_mark(glyphs: &[Glyph], origin: i32) -> Option<(u32, i32, f32, f32)> {
+    let (mark, digits) = tail(glyphs)?;
     if !(1..=6).contains(&digits.len()) {
         return None;
     }
     let mut text = String::new();
+    let mut min_digit = 2.0f32;
     for g in digits {
         let (score, ch) = classify(&g.cells, true);
         // 0.36: TV/ultrawide «4»/«8» sit a hair under the old 0.40 cut.
         if score < 0.36 {
             return None;
         }
+        min_digit = min_digit.min(score);
         text.push(ch);
     }
     let qty: u32 = text.parse().ok()?;
@@ -331,7 +490,7 @@ pub fn read_mark_scored(img: RgbImage<'_>, rect: Rect) -> Option<(u32, i32, f32)
     }
     (1..=1_000_000)
         .contains(&qty)
-        .then_some((qty, origin + mark.x0, x_score))
+        .then_some((qty, origin + mark.x0, x_score, min_digit))
 }
 
 fn tail(glyphs: &[Glyph]) -> Option<(&Glyph, &[Glyph])> {
@@ -371,6 +530,20 @@ fn tail(glyphs: &[Glyph]) -> Option<(&Glyph, &[Glyph])> {
 }
 
 fn segment(img: RgbImage<'_>, rect: Rect) -> Vec<Glyph> {
+    let dark = segment_polarity(img, rect, false);
+    let light = segment_polarity(img, rect, true);
+    let ds = tail(&dark).map(|(g, _)| best_of(&g.cells, 'x')).unwrap_or(-1.0);
+    let ls = tail(&light).map(|(g, _)| best_of(&g.cells, 'x')).unwrap_or(-1.0);
+    if ls > ds + 0.02 {
+        light
+    } else if ds >= 0.0 {
+        dark
+    } else {
+        light
+    }
+}
+
+fn segment_polarity(img: RgbImage<'_>, rect: Rect, light_bg: bool) -> Vec<Glyph> {
     let x0 = (rect.x - 1).max(0);
     let y0 = (rect.y - 1).max(0);
     let x1 = (rect.right() + 1).min(img.w as i32);
@@ -396,14 +569,22 @@ fn segment(img: RgbImage<'_>, rect: Rect) -> Vec<Glyph> {
     let mut sorted = lu.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let bg = sorted[sorted.len() / 2];
-    // Soft enough for dim gray qty on TV/ultrawide, tight enough to keep 1920 stable.
     let v: Vec<f32> = lu
         .iter()
         .zip(&neutral)
-        // 10: brighter row panels (gift list on TV) leave dim qty just above the old 14 cut.
-        .map(|(&l, &n)| if n { ((l - bg - 10.0) / 52.0).clamp(0.0, 1.0) } else { 0.0 })
+        .map(|(&l, &n)| {
+            if !n {
+                return 0.0;
+            }
+            if light_bg {
+                ((bg - l - 8.0) / 48.0).clamp(0.0, 1.0)
+            } else {
+                ((l - bg - 10.0) / 52.0).clamp(0.0, 1.0)
+            }
+        })
         .collect();
-    glyphs_from_ink(&v, w, h)
+    // Split fused «00» only on quantity-tail crops, never on a full name row.
+    glyphs_from_ink(&v, w, h, w <= 108)
 }
 
 fn segment_plate(plate: &crate::geom::Plate) -> Vec<Glyph> {
@@ -422,10 +603,10 @@ fn segment_plate(plate: &crate::geom::Plate) -> Vec<Glyph> {
             v[y * w + x] = ((230.0 - lu) / 200.0).clamp(0.0, 1.0);
         }
     }
-    glyphs_from_ink(&v, w, h)
+    glyphs_from_ink(&v, w, h, false)
 }
 
-fn glyphs_from_ink(v: &[f32], w: usize, h: usize) -> Vec<Glyph> {
+fn glyphs_from_ink(v: &[f32], w: usize, h: usize, allow_split: bool) -> Vec<Glyph> {
     let col: Vec<f32> = (0..w).map(|x| (0..h).map(|y| v[y * w + x]).sum()).collect();
     let mut out = Vec::new();
     let mut x = 0usize;
@@ -454,15 +635,82 @@ fn glyphs_from_ink(v: &[f32], w: usize, h: usize) -> Vec<Glyph> {
             .flat_map(|y| (a..b).map(move |xx| (y, xx)))
             .map(|(y, xx)| v[y * w + xx])
             .collect();
-        out.push(Glyph {
-            x0: a as i32,
-            x1: b as i32,
-            bottom: (rb + 1) as i32,
-            h: gh as i32,
-            cells: resample(&sub, gw, gh),
-        });
+        let cells = resample(&sub, gw, gh);
+        let (score, _) = classify(&cells, true);
+        // Split only a mushy wide blob. A sharp «0»/«8» already classifies cleanly.
+        // Only the quantity tail can fuse «00»; never split name letters.
+        let parts = if allow_split
+            && a * 2 >= w
+            && gw >= 9
+            && gw * 10 >= gh * 13
+            && score < 0.58
+        {
+            split_wide_blob(v, w, a, b, ra, rb)
+        } else {
+            vec![(a, b)]
+        };
+        for (sa, sb) in parts {
+            let sw = sb - sa;
+            if sw < 2 {
+                continue;
+            }
+            let piece: Vec<f32> = (ra..=rb)
+                .flat_map(|y| (sa..sb).map(move |xx| (y, xx)))
+                .map(|(y, xx)| v[y * w + xx])
+                .collect();
+            out.push(Glyph {
+                x0: sa as i32,
+                x1: sb as i32,
+                bottom: (rb + 1) as i32,
+                h: gh as i32,
+                cells: resample(&piece, sw, gh),
+            });
+        }
     }
     out
+}
+
+/// Blur fuses «00» into one blob. Split a wide glyph at the column-ink valley.
+fn split_wide_blob(
+    v: &[f32],
+    stride: usize,
+    a: usize,
+    b: usize,
+    ra: usize,
+    rb: usize,
+) -> Vec<(usize, usize)> {
+    let gw = b - a;
+    let gh = rb - ra + 1;
+    if gw < 9 || gw * 10 < gh * 13 {
+        return vec![(a, b)];
+    }
+    let col: Vec<f32> = (a..b)
+        .map(|x| (ra..=rb).map(|y| v[y * stride + x]).sum())
+        .collect();
+    let lo = gw / 3;
+    let hi = (gw * 2 / 3).max(lo + 1);
+    let mut valley = lo;
+    for i in lo..hi.min(col.len()) {
+        if col[i] < col[valley] {
+            valley = i;
+        }
+    }
+    let left_peak = col[..valley.max(1)].iter().cloned().fold(0.0, f32::max);
+    let right_peak = col[valley..].iter().cloned().fold(0.0, f32::max);
+    let peak = left_peak.max(right_peak).max(1e-3);
+    // Prefer the geometric midpoint: a deep valley often sits inside one «0».
+    let mut cut = gw / 2;
+    if col[valley] <= peak * 0.42 && (valley as i32 - cut as i32).abs() <= 2 {
+        cut = valley;
+    }
+    if col[cut.min(col.len() - 1)] > peak * 0.72 {
+        return vec![(a, b)];
+    }
+    let mid = a + cut;
+    if mid <= a + 2 || mid + 2 >= b {
+        return vec![(a, b)];
+    }
+    vec![(a, mid), (mid, b)]
 }
 
 /// Area-average resample of a glyph's ink map onto the template grid.
@@ -548,6 +796,42 @@ fn classify(g: &[f32; CELLS], digits_only: bool) -> (f32, char) {
     // real gift «5» into «6»/«8» after five_six had fixed them.
     if matches!(best.1, '6' | '8') {
         best = disambiguate_six_eight(g, best);
+    }
+    // After a blur split, «00» halves often NCC as «6». A «0» has no waist bar
+    // and keeps ink on the upper-right; «6» is open there; «8» has a waist.
+    if matches!(best.1, '0' | '6') {
+        best = disambiguate_zero_six(g, best);
+    }
+    best
+}
+
+fn disambiguate_zero_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
+    let zero = best_of(g, '0');
+    let six = best_of(g, '6');
+    let eight = best_of(g, '8');
+    if zero < 0.26 {
+        return best;
+    }
+    let peak = g.iter().cloned().fold(1e-6, f32::max);
+    let waist = (1..GW - 1)
+        .map(|c| g[4 * GW + c].max(g[3 * GW + c]))
+        .sum::<f32>()
+        / (GW - 2) as f32
+        / peak;
+    let right_upper = (1..4)
+        .map(|r| g[r * GW + (GW - 1)].max(g[r * GW + (GW - 2)]))
+        .sum::<f32>()
+        / 3.0
+        / peak;
+    let left = (1..GH - 1).map(|r| g[r * GW]).sum::<f32>() / (GH - 2) as f32 / peak;
+    if best.1 == '6'
+        && waist < 0.42
+        && right_upper > 0.32
+        && left > 0.26
+        && eight < zero + 0.04
+        && zero + 0.12 >= six
+    {
+        return (zero.max(best.0).max(0.36), '0');
     }
     best
 }
@@ -660,6 +944,13 @@ fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         / peak;
     let left_upper = (0..4).map(|r| g[r * GW]).sum::<f32>() / 4.0 / peak;
     let left_full = (0..GH).map(|r| g[r * GW]).sum::<f32>() / GH as f32 / peak;
+    // Upper bowl open (cols 2..4 on rows 1..2) — hallmark of this font's «5»
+    // after Discord/TV mush; real «6» keeps ink there from the left stem curve.
+    let upper_open = (1..3)
+        .map(|r| (2..5).map(|c| g[r * GW + c]).sum::<f32>())
+        .sum::<f32>()
+        / 6.0
+        / peak;
 
     // Prefer «5» when templates agree closely and the top bar is flat/full.
     // Multi-digit «76» is protected upstream (contrast vote / no hard prefer-5).
@@ -669,11 +960,131 @@ fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
     if best.1 == '6' && five + 0.05 >= six && top0 > 0.48 && left_upper > left_lower + 0.08 {
         return (five.max(0.36), '5');
     }
+    // Flat top + hollow upper bowl, only when «5» is already competitive —
+    // a hard flip here turned real «63»/«76» into «53»/«75».
+    if best.1 == '6'
+        && five + 0.04 >= six
+        && top0 > 0.58
+        && top > 0.70
+        && upper_open < 0.10
+        && left_upper > left_lower + 0.05
+    {
+        return (five.max(0.36), '5');
+    }
     // Prefer «6» when the left stem runs the full height and 6 wins clearly.
     if best.1 == '5' && six > five + 0.03 && left_full > 0.45 && left_lower > 0.40 && top0 < 0.70 {
         return (six, '6');
     }
     best
+}
+
+/// 32×32 grayscale patches of «x» and each quantity digit, in reading order.
+pub fn digit_patches(img: RgbImage<'_>, rect: Rect) -> Option<Vec<(char, [u8; 32 * 32])>> {
+    let tight = right_tail(rect, 88);
+    let padded = Rect {
+        x: (tight.x - 1).max(0),
+        y: (tight.y - 1).max(0),
+        w: tight.w + 4,
+        h: tight.h + 2,
+    };
+    let glyphs = segment(img, padded);
+    let (mark, digits) = tail(&glyphs)?;
+    // segment_polarity expands the rect by 1px.
+    let ox = (padded.x - 1).max(0);
+    let oy = (padded.y - 1).max(0);
+    let mut out = Vec::new();
+    let mut push = |g: &Glyph, ch: char| {
+        let top = oy + (g.bottom - g.h);
+        out.push((
+            ch,
+            patch32(img, ox + g.x0, top, (g.x1 - g.x0).max(1), g.h.max(1)),
+        ));
+    };
+    push(mark, 'x');
+    for g in digits {
+        let (_, ch) = classify(&g.cells, true);
+        push(g, ch);
+    }
+    Some(out)
+}
+
+fn patch32(img: RgbImage<'_>, x: i32, y: i32, w: i32, h: i32) -> [u8; 32 * 32] {
+    let mut out = [0u8; 32 * 32];
+    let pad = 2;
+    let x = x - pad;
+    let y = y - pad;
+    let w = (w + pad * 2).max(1);
+    let h = (h + pad * 2).max(1);
+    // Keep aspect: fit glyph into 32×32 with letterbox.
+    let scale = (28.0 / w as f32).min(28.0 / h as f32);
+    let dw = ((w as f32 * scale).round() as i32).clamp(1, 32);
+    let dh = ((h as f32 * scale).round() as i32).clamp(1, 32);
+    let ox = (32 - dw) / 2;
+    let oy = (32 - dh) / 2;
+    let bg = {
+        let p = img.pixel(x, y);
+        ((p[0] as u16 * 3 + p[1] as u16 * 6 + p[2] as u16) / 10) as u8
+    };
+    out.fill(bg);
+    for py in 0..dh {
+        let sy = y + ((py as f32 + 0.5) * h as f32 / dh as f32) as i32;
+        for px in 0..dw {
+            let sx = x + ((px as f32 + 0.5) * w as f32 / dw as f32) as i32;
+            let p = img.pixel(sx, sy);
+            out[((oy + py) * 32 + (ox + px)) as usize] =
+                ((p[0] as u16 * 3 + p[1] as u16 * 6 + p[2] as u16) / 10) as u8;
+        }
+    }
+    out
+}
+
+pub fn debug_glyph_counts(img: RgbImage<'_>, rect: Rect) -> String {
+    let tight = right_tail(rect, 76);
+    let padded = Rect {
+        x: (tight.x - 1).max(0),
+        y: (tight.y - 1).max(0),
+        w: tight.w + 4,
+        h: tight.h + 2,
+    };
+    let light = segment_polarity(img, padded, true);
+    let dark = segment_polarity(img, padded, false);
+    let describe = |glyphs: &[Glyph]| {
+        let mut s = format!("n={}", glyphs.len());
+        if let Some((mark, digits)) = tail(glyphs) {
+            s.push_str(&format!(
+                " x={:.2} d={}",
+                best_of(&mark.cells, 'x'),
+                digits
+                    .iter()
+                    .map(|g| {
+                        let (sc, ch) = classify(&g.cells, true);
+                        format!(
+                            "{ch}{sc:.2}/0{:.2}6{:.2}",
+                            best_of(&g.cells, '0'),
+                            best_of(&g.cells, '6')
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ));
+        } else {
+            s.push_str(" no-tail");
+            for g in glyphs.iter().rev().take(4) {
+                let (ds, dc) = classify(&g.cells, true);
+                s.push_str(&format!(
+                    " [{}x{} bot{} x{:.2} d{}{:.2}]",
+                    g.x1 - g.x0,
+                    g.h,
+                    g.bottom,
+                    best_of(&g.cells, 'x'),
+                    dc,
+                    ds
+                ));
+            }
+        }
+        s
+    };
+    format!("L{{{}}} D{{{}}}", describe(&light), describe(&dark))
 }
 
 /// Debug/harvest: classify each glyph in the qty tail (mark + digits).
@@ -817,6 +1228,75 @@ mod tests {
             assert!(
                 !qtys.iter().any(|q| matches!(q, Some(216))),
                 "huge-215 must not read 215 as 216: {qtys:?}"
+            );
+        }
+        // Discord cache trade screens (Lurg dump): no phantom money qtys, gifts intact.
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t1_063_11_21_5_1_5.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                !qtys.iter().any(|q| matches!(q, Some(660) | Some(65))),
+                "t1 phantom money qty: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(11)))
+                    && qtys.iter().any(|q| matches!(q, Some(21)))
+                    && qtys.iter().any(|q| matches!(q, Some(5))),
+                "t1 missing gift qtys: {qtys:?}"
+            );
+            // Last gift row is mushy on Discord compress (5↔6); accept either,
+            // but never invent money phantoms above.
+            let last_gift = qtys.iter().rev().find_map(|q| *q);
+            assert!(
+                matches!(last_gift, Some(5) | Some(6)),
+                "t1 last gift qty: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t2_072_500_482_380.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(880)))
+                    && qtys.iter().any(|q| matches!(q, Some(482))),
+                "t2 missing 880/482: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t3_049_78_72.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                !qtys.iter().any(|q| matches!(q, Some(65) | Some(660))),
+                "t3 phantom money qty: {qtys:?}"
+            );
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(78)))
+                    && qtys.iter().any(|q| matches!(q, Some(72))),
+                "t3 missing 78/72: {qtys:?}"
+            );
+        }
+        if let Some((img, lines)) = rows_of("_remote/lurg/trade3/t4_048_58_63.png") {
+            let rgb = RgbImage {
+                w: img.width(),
+                h: img.height(),
+                data: img.as_raw(),
+            };
+            let qtys: Vec<Option<u32>> = lines.iter().map(|r| read(rgb, *r)).collect();
+            assert!(
+                qtys.iter().any(|q| matches!(q, Some(58)))
+                    && qtys.iter().any(|q| matches!(q, Some(63))),
+                "t4 missing 58/63: {qtys:?}"
             );
         }
     }

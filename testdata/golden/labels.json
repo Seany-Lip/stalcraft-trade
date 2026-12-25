@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "notes": "Golden trade frames for OCR 3.0. qty omitted means 1. Light/gray/blur slices reuse labels of the source frame. Test split is frozen.",
+  "frames": [
+    {
+      "file": "native-1920-last.png",
+      "split": "train",
+      "tags": ["native", "1920", "qty0"],
+      "give": [
+        {"name": "Протоартефакт", "qty": 26},
+        {"name": "Набор компонентов брони (Мастер)", "qty": 100},
+        {"name": "Набор компонентов оружия (Мастер)", "qty": 1},
+        {"name": "Янтарная полынь", "qty": 2}
+      ],
+      "recv": [
+        {"name": "Компонент оружия (Мастер)", "qty": 6},
+        {"name": "Компонент брони (Мастер)", "qty": 8},
+        {"name": "Набор компонентов брони (Мастер)", "qty": 100}
+      ]
+    },
+    {
+      "file": "native-1920-old01.png",
+      "split": "train",
+      "tags": ["native", "1920", "qty0"],
+      "give": [
+        {"name": "Боевой горох", "qty": 4},
+        {"name": "Набор компонентов брони (Мастер)", "qty": 100},
+        {"name": "Нейротоник", "qty": 3},
+        {"name": "Анаболик «ATLAS»", "qty": 3},
+        {"name": "Набор компонентов оружия (Мастер)", "qty": 1},
+        {"name": "Протоартефакт", "qty": 26},
+        {"name": "Янтарная полынь", "qty": 2}
+      ],
+      "recv": []
+    },
+    {
+      "file": "discord-t2.png",
+      "split": "train",
+      "tags": ["discord", "ultrawide", "qty0", "qty8"],
+      "give": [],
+      "recv": [
+        {"name": "Огромный подарок", "qty": 880},
+        {"name": "Большой подарок", "qty": 482}
+      ]
+    },
+    {
+      "file": "ultrawide-222.png",
+      "split": "train",
+      "tags": ["native", "ultrawide", "qty8"],
+      "give": [],
+      "recv": [
+        {"name": "Большой подарок", "qty": 482},
+        {"name": "Огромный подарок", "qty": 380}
+      ]
+    },
+    {
+      "file": "native-1920-overlay.png",
+      "split": "test",
+      "tags": ["native", "1920", "qty0", "qty8", "qty6"],
+      "give": [],
+      "recv": [
+        {"name": "«Хребет»", "qty": 1},
+        {"name": "«Люди Зоны»", "qty": 4},
+        {"name": "НК417", "qty": 1},
+        {"name": "«Винтаж»", "qty": 1},
+        {"name": "Набор компонентов брони (Мастер)", "qty": 300},
+        {"name": "Стандартные инструменты", "qty": 2},
+        {"name": "Компонент брони (Мастер)", "qty": 8},
+        {"name": "Набор компонентов оружия (Мастер)", "qty": 76}
+      ]
+    },
+    {
+      "file": "native-1080-old05.png",
+      "split": "test",
+      "tags": ["native", "1080", "qty0", "qty5", "qty6", "qty8"],
+      "give": [
+        {"name": "Продвинутые запчасти", "qty": 1},
+        {"name": "Хронопыль", "qty": 7},
+        {"name": "Набор компонентов брони (Мастер)", "qty": 6},
+        {"name": "Компонент оружия (Мастер)", "qty": 6},
+        {"name": "Компонент брони (Мастер)", "qty": 8}
+      ],
+      "recv": [
+        {"name": "Набор компонентов брони (Мастер)", "qty": 200},
+        {"name": "Кисель", "qty": 1}
+      ]
+    },
+    {
+      "file": "ultrawide-111.png",
+      "split": "test",
+      "tags": ["native", "ultrawide", "qty0", "qty8"],
+      "give": [],
+      "recv": [
+        {"name": "Огромный подарок", "qty": 880},
+        {"name": "Большой подарок", "qty": 482}
+      ]
+    },
+    {
+      "file": "discord-t1.png",
+      "split": "test",
+      "tags": ["discord", "ultrawide", "qty5", "qty6"],
+      "give": [],
+      "recv": [
+        {"name": "Огромный подарок", "qty": 11},
+        {"name": "Большой подарок", "qty": 21},
+        {"name": "Обычный подарок", "qty": 5},
+        {"name": "Маленький подарок", "qty": 1},
+        {"name": "Скромный подарок", "qty": 6}
+      ]
+    },
+    {
+      "file": "discord-t3.png",
+      "split": "test",
+      "tags": ["discord", "qty8"],
+      "give": [],
+      "recv": [
+        {"name": "Огромный подарок", "qty": 78},
+        {"name": "Большой подарок", "qty": 72}
+      ]
+    },
+    {
+      "file": "discord-t4.png",
+      "split": "test",
+      "tags": ["discord", "qty5", "qty6", "qty8"],
+      "give": [],
+      "recv": [
+        {"name": "Большой подарок", "qty": 58},
+        {"name": "Огромный подарок", "qty": 63}
+      ]
+    },
+    {
+      "file": "discord-huge215.png",
+      "split": "test",
+      "tags": ["discord", "qty5"],
+      "give": [],
+      "recv": [
+        {"name": "Огромный подарок", "qty": 215}
+      ]
+    },
+    {
+      "file": "native-1920-last-light.png",
+      "split": "test",
+      "tags": ["light", "synth", "1920", "qty0"],
+      "clone_of": "native-1920-last.png"
+    },
+    {
+      "file": "ultrawide-111-light.png",
+      "split": "test",
+      "tags": ["light", "synth", "ultrawide", "qty0", "qty8"],
+      "clone_of": "ultrawide-111.png"
+    },
+    {
+      "file": "discord-t1-light.png",
+      "split": "test",
+      "tags": ["light", "synth", "discord", "qty5", "qty6"],
+      "clone_of": "discord-t1.png"
+    },
+    {
+      "file": "native-1080-old05-gray.png",
+      "split": "test",
+      "tags": ["gray", "synth", "1080", "qty0", "qty5", "qty6", "qty8"],
+      "clone_of": "native-1080-old05.png"
+    },
+    {
+      "file": "native-1920-last-blur.png",
+      "split": "test",
+      "tags": ["blur", "synth", "1920", "qty0"],
+      "clone_of": "native-1920-last.png"
+    },
+    {
+      "file": "ultrawide-111-blur.png",
+      "split": "test",
+      "tags": ["blur", "synth", "ultrawide", "qty0", "qty8"],
+      "clone_of": "ultrawide-111.png"
+    },
+    {
+      "file": "discord-t1-blur.png",
+      "split": "test",
+      "tags": ["blur", "synth", "discord", "qty5", "qty6"],
+      "clone_of": "discord-t1.png"
+    }
+  ]
+}
