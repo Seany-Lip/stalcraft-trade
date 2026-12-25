@@ -396,12 +396,12 @@ fn reconcile_confusable(a: u32, b: u32, votes: &[(u32, i32)]) -> u32 {
         if ca == cb {
             continue;
         }
-        // Hard preferences only where shape evidence is stable across passes.
-        // 5↔6 and 6↔8 follow vote weight — a hard «prefer 5» turned real «76»→«75».
-        let prefer_b = matches!((ca, cb), ('1', '4') | ('3', '8'))
+        // Follow vote weight on lookalikes. A hard «prefer 8/4» overrode a
+        // stronger native «3»/«1» the same way the old 6→8 rewrite did.
+        let prefer_b = (matches!((ca, cb), ('1', '4') | ('3', '8')) && wb >= wa)
             || (matches!((ca, cb), ('6', '8')) && wb >= wa + 2)
             || (matches!((ca, cb), ('6', '5')) && wb >= wa + 2);
-        let prefer_a = matches!((ca, cb), ('4', '1') | ('8', '3'))
+        let prefer_a = (matches!((ca, cb), ('4', '1') | ('8', '3')) && wa >= wb)
             || (matches!((ca, cb), ('8', '6')) && wa >= wb + 2)
             || (matches!((ca, cb), ('5', '6')) && wa >= wb + 2);
         if prefer_b {
@@ -777,10 +777,10 @@ fn classify(g: &[f32; CELLS], digits_only: bool) -> (f32, char) {
         }
     }
     // 3 and 8 differ only by the left stroke between the two bowls.
+    // Flip only when the other template is already close — a hard left-stroke
+    // rewrite was turning a winning «3» into «8».
     if matches!(best.1, '3' | '8') {
-        let peak = g.iter().cloned().fold(1e-6, f32::max);
-        let left = (3..6).map(|r| g[r * GW]).sum::<f32>() / 3.0 / peak;
-        best.1 = if left < 0.2 { '3' } else { '8' };
+        best = disambiguate_three_eight(g, best);
     }
     // Open-top «4» nearly ties «1» on TV fonts; crossbar / right stem → 4.
     if matches!(best.1, '1' | '4') {
@@ -805,6 +805,27 @@ fn classify(g: &[f32; CELLS], digits_only: bool) -> (f32, char) {
     best
 }
 
+/// «3» is open on the left; «8» keeps a left stroke through the waist.
+fn disambiguate_three_eight(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
+    let three = best_of(g, '3');
+    let eight = best_of(g, '8');
+    let peak = g.iter().cloned().fold(1e-6, f32::max);
+    let left = (3..6).map(|r| g[r * GW]).sum::<f32>() / 3.0 / peak;
+    if best.1 == '3' && three >= eight {
+        if left >= 0.35 && eight + 0.02 >= three {
+            return (eight.max(best.0), '8');
+        }
+        return (three.max(best.0), '3');
+    }
+    if best.1 == '8' && eight >= three {
+        if left < 0.20 && three + 0.02 >= eight {
+            return (three.max(best.0), '3');
+        }
+        return (eight.max(best.0), '8');
+    }
+    best
+}
+
 fn disambiguate_zero_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
     let zero = best_of(g, '0');
     let six = best_of(g, '6');
@@ -824,12 +845,14 @@ fn disambiguate_zero_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         / 3.0
         / peak;
     let left = (1..GH - 1).map(|r| g[r * GW]).sum::<f32>() / (GH - 2) as f32 / peak;
+    // Keep a winning «6». «00» halves only become «0» when «0» is already
+    // competitive — a 0.12 gap was rewriting real «26»/«6» into «20»/«0».
     if best.1 == '6'
         && waist < 0.42
         && right_upper > 0.32
         && left > 0.26
         && eight < zero + 0.04
-        && zero + 0.12 >= six
+        && zero + 0.03 >= six
     {
         return (zero.max(best.0).max(0.36), '0');
     }
@@ -903,11 +926,13 @@ fn disambiguate_six_eight(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         / (GH - 6) as f32
         / peak;
 
-    // Require a strong waist AND competitive «8» template — otherwise «76»→«78».
-    if waist > 0.58 && mid_left > 0.35 && eight + 0.01 >= six {
-        return (eight.max(best.0), '8');
+    // This face's «6» has a closed top and a waist, so a strong mid bar is
+    // not enough to rewrite a NCC-winning «6» into «8» (live gift «x 67»).
+    if best.1 == '6' && six >= eight {
+        return (six.max(best.0), '6');
     }
-    if best.1 == '6' && eight + 0.03 >= six && waist > 0.50 && mid_left > 0.32 {
+    // Promote to «8» only when the «8» template actually wins.
+    if eight > six && waist > 0.50 && mid_left > 0.32 {
         return (eight.max(best.0), '8');
     }
     // Real «6»: open upper-right, closed lower bowl, weak waist.
@@ -915,7 +940,7 @@ fn disambiguate_six_eight(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         return (six.max(best.0), '6');
     }
     if (six - eight).abs() < 0.04 {
-        if waist > 0.52 && eight >= six {
+        if waist > 0.52 && eight > six {
             return (eight.max(best.0), '8');
         }
         if top_right < 0.26 && waist < 0.40 && six >= eight {
@@ -952,18 +977,18 @@ fn disambiguate_five_six(g: &[f32; CELLS], best: (f32, char)) -> (f32, char) {
         / 6.0
         / peak;
 
-    // Prefer «5» when templates agree closely and the top bar is flat/full.
-    // Multi-digit «76» is protected upstream (contrast vote / no hard prefer-5).
-    if five + 0.02 >= six && top0 > 0.55 && top > 0.55 {
+    // Prefer «5» only when «5» is at least as strong as «6». A winning «6»
+    // with a flat top is still a «6» on this face.
+    if five >= six && top0 > 0.55 && top > 0.55 {
         return (five.max(0.36), '5');
     }
-    if best.1 == '6' && five + 0.05 >= six && top0 > 0.48 && left_upper > left_lower + 0.08 {
+    if best.1 == '6' && five + 0.02 >= six && top0 > 0.48 && left_upper > left_lower + 0.08 {
         return (five.max(0.36), '5');
     }
     // Flat top + hollow upper bowl, only when «5» is already competitive —
     // a hard flip here turned real «63»/«76» into «53»/«75».
     if best.1 == '6'
-        && five + 0.04 >= six
+        && five + 0.02 >= six
         && top0 > 0.58
         && top > 0.70
         && upper_open < 0.10
